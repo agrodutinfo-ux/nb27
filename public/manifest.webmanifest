@@ -1,0 +1,17 @@
+{
+  "name": "নববর্ষ কুইজ-২০২৭ — অগ্রদূত",
+  "short_name": "নববর্ষ কুইজ",
+  "description": "নতুন বছর ২০২৭ উপলক্ষে অনলাইন লাইভ কুইজ",
+  "start_url": "/student",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#fcf7ec",
+  "theme_color": "#151a4f",
+  "lang": "bn",
+  "icons": [
+    { "src": "/images/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/images/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/images/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
