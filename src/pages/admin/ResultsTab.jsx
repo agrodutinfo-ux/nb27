@@ -4,6 +4,9 @@ import { bn, fmtDuration } from "../../lib/format";
 import { csvText, downloadCsv, printResultsPdf } from "../../lib/printPdf";
 import { Badge, Btn, Msg } from "./ui";
 import { AttemptDetail, QuizSelect, STATUS_LABEL } from "./MonitorTab";
+import { PenaltyModal } from "./ReviewTab";
+import ResetModal from "./ResetModal";
+import PublishCheck from "./PublishCheck";
 import Loader from "../../components/Loader";
 
 export default function ResultsTab({ call }) {
@@ -13,8 +16,11 @@ export default function ResultsTab({ call }) {
   const [detail, setDetail] = useState(null);
   const [pubMail, setPubMail] = useState(true);
   const [pubBusy, setPubBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [pubMsg, setPubMsg] = useState(null);
   const [mailNext, setMailNext] = useState(null);
+  const [penalty, setPenalty] = useState(null);
+  const [resetFor, setResetFor] = useState(null);
 
   const load = useCallback(async () => {
     if (!quizId) return;
@@ -65,8 +71,8 @@ export default function ResultsTab({ call }) {
 
   function csv() {
     downloadCsv(`result-${data.quiz.title}.csv`, [
-      ["র‍্যাঙ্ক", "নাম", "শ্রেণি", "প্রতিষ্ঠান", "মোবাইল", "সঠিক", "ভুল", "বাকি", "নম্বর", "সময় (মি:সে.মিলি)", "অবস্থা"],
-      ...data.rows.map((r) => [r.rank || "", r.name, r.className, r.institution, csvText(r.phone), r.correct, r.wrong, r.unanswered, r.score, fmtDuration(r.timeMs), r.statusLabel]),
+      ["র‍্যাঙ্ক", "নাম", "শ্রেণি", "প্রতিষ্ঠান", "মোবাইল", "সঠিক", "ভুল", "বাকি", "নম্বর", "আসল নম্বর", "কর্তন", "সময় (মি:সে.মিলি)", "অবস্থা"],
+      ...data.rows.map((r) => [r.rank || "", r.name + (r.viva === "done" ? " (ভাইভা)" : ""), r.className, r.institution, csvText(r.phone), r.correct, r.wrong, r.unanswered, r.score, r.rawScore ?? r.score, r.penalty || 0, fmtDuration(r.timeMs), r.statusLabel]),
     ]);
   }
 
@@ -107,7 +113,7 @@ export default function ResultsTab({ call }) {
                 <Btn tone="gold" disabled={pubBusy} onClick={() => sendMails(0)}>✉ সবাইকে আবার ইমেইল</Btn>
               </>
             ) : (
-              <Btn tone="red" disabled={pubBusy || !data.rows.length} onClick={() => publish(true)}>{pubBusy ? "প্রকাশ হচ্ছে…" : "📢 ফলাফল প্রকাশ করুন"}</Btn>
+              <Btn tone="red" disabled={pubBusy || !data.rows.length} onClick={() => setChecking(true)}>{pubBusy ? "প্রকাশ হচ্ছে…" : "📢 ফলাফল প্রকাশ করুন"}</Btn>
             )}
             {mailNext !== null && !pubBusy && <Btn tone="gold" onClick={() => sendMails(mailNext)}>⏭ বাকিদের পাঠান</Btn>}
           </div>
@@ -129,7 +135,7 @@ export default function ResultsTab({ call }) {
               {top.map((r, i) => (
                 <div key={r.id} className="rounded-2xl border-2 border-[var(--color-marigold)] bg-gradient-to-br from-white to-[var(--color-marigold)]/20 p-4 text-center shadow-[4px_4px_0_var(--color-ink)]">
                   <div className="text-4xl">{["🥇", "🥈", "🥉"][i]}</div>
-                  <p className="nq-serif mt-1 text-lg font-black text-[var(--color-ink)]">{r.name}</p>
+                  <p className="nq-serif mt-1 text-lg font-black text-[var(--color-ink)]">{r.name}{r.viva === "done" && <span className="ml-1 text-xs text-[var(--color-redpen)]">(ভাইভা)</span>}</p>
                   <p className="text-xs text-[var(--color-text)]/70">{r.className} · {r.institution}</p>
                   <p className="mt-2 font-display text-sm font-bold">নম্বর {bn(r.score)} · {fmtDuration(r.timeMs)}</p>
                 </div>
@@ -140,26 +146,27 @@ export default function ResultsTab({ call }) {
           <div className="mt-4 max-h-[65vh] overflow-auto rounded-xl border border-[var(--color-paper-line)] bg-white">
             <table className="nq-table w-full">
               <thead>
-                <tr>{["র‍্যাঙ্ক", "নাম", "শ্রেণি", "প্রতিষ্ঠান", "মোবাইল", "সঠিক", "ভুল", "বাকি", "নম্বর", "সময়", "অবস্থা", ""].map((h, i) => <th key={i}>{h}</th>)}</tr>
+                <tr>{["র‍্যাঙ্ক", "নাম", "শ্রেণি", "প্রতিষ্ঠান", "মোবাইল", "সঠিক", "ভুল", "বাকি", "নম্বর", "সময়", "অবস্থা", "", ""].map((h, i) => <th key={i}>{h}</th>)}</tr>
               </thead>
               <tbody>
                 {data.rows.map((r) => (
                   <tr key={r.id} className={r.rank ? "" : "opacity-60"}>
                     <td className="font-extrabold">{r.rank ? bn(r.rank) : "—"}</td>
-                    <td className="font-semibold">{r.name} {r.flags && <span title="সন্দেহজনক কার্যকলাপ">⚠</span>}</td>
+                    <td className="font-semibold">{r.name} {r.viva === "done" && <span className="text-xs font-extrabold text-[var(--color-redpen)]">(ভাইভা)</span>} {r.viva === "pending" && <span className="text-xs font-bold text-[var(--color-marigold-dark)]">(ভাইভার অপেক্ষায়)</span>} {r.viva === "absent" && <span className="text-xs font-bold text-[var(--color-redpen)]">(ভাইভায় অনুপস্থিত)</span>} {r.flags && <span title="সন্দেহজনক কার্যকলাপ">⚠</span>}</td>
                     <td>{r.className}</td>
                     <td className="max-w-[11rem] truncate" title={r.institution}>{r.institution}</td>
                     <td>{r.phone}</td>
                     <td className="text-[var(--color-greenpen)]">{bn(r.correct)}</td>
                     <td className="text-[var(--color-redpen)]">{bn(r.wrong)}</td>
                     <td>{bn(r.unanswered)}</td>
-                    <td className="font-extrabold">{bn(r.score)}</td>
+                    <td className="font-extrabold">{bn(r.score)}{r.penalty > 0 && <span className="ml-1 text-xs font-bold text-[var(--color-redpen)]" title={r.penaltyNote}>(−{bn(r.penalty)})</span>}</td>
                     <td className="font-mono">{fmtDuration(r.timeMs)}</td>
                     <td><Badge tone={STATUS_LABEL[r.status]?.[1]}>{r.statusLabel}</Badge></td>
                     <td><Btn tone="ghost" onClick={() => openDetail(r)}>কে কোনটা ভুল/ঠিক</Btn></td>
+                    <td><div className="flex gap-1">{r.rank ? <Btn tone="red" onClick={() => setPenalty(r)}>− নম্বর</Btn> : null}<Btn tone="gold" onClick={() => setResetFor(r)}>রিসেট</Btn></div></td>
                   </tr>
                 ))}
-                {data.rows.length === 0 && <tr><td colSpan={12} className="!py-8 text-center text-[var(--color-text)]/60">এখনো কেউ অংশ নেয়নি।</td></tr>}
+                {data.rows.length === 0 && <tr><td colSpan={13} className="!py-8 text-center text-[var(--color-text)]/60">এখনো কেউ অংশ নেয়নি।</td></tr>}
               </tbody>
             </table>
           </div>
@@ -167,6 +174,40 @@ export default function ResultsTab({ call }) {
       )}
 
       {detail && <AttemptDetail detail={detail} onClose={() => setDetail(null)} />}
+      {checking && (
+        <PublishCheck
+          quizId={quizId}
+          what="ফলাফল"
+          call={call}
+          goTo={(tab) => { sessionStorage.setItem("nbq_admin_tab", tab); window.location.reload(); }}
+          onClose={() => setChecking(false)}
+          onProceed={() => { setChecking(false); publish(true); }}
+        />
+      )}
+      {resetFor && (
+        <ResetModal
+          row={resetFor}
+          quiz={data?.quiz}
+          call={call}
+          onClose={() => setResetFor(null)}
+          onDone={() => {
+            setResetFor(null);
+            load();
+          }}
+        />
+      )}
+      {penalty && (
+        <PenaltyModal
+          row={penalty}
+          total={data ? data.quiz.questionCount * data.quiz.marksPerQuestion : 0}
+          call={call}
+          onClose={() => setPenalty(null)}
+          onDone={() => {
+            setPenalty(null);
+            load();
+          }}
+        />
+      )}
     </div>
   );
 }

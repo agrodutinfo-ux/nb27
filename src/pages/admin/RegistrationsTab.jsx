@@ -59,7 +59,7 @@ export default function RegistrationsTab({ call }) {
     const s = q.trim().toLowerCase();
     return (rows || [])
       .filter((r) => filter === "all" || r.status === filter)
-      .filter((r) => !s || [r.name, r.nameEn, r.phone, r.email, r.institution, r.transactionId, r.bkashSender].join(" ").toLowerCase().includes(s))
+      .filter((r) => !s || [r.name, r.nameEn, r.phone, r.whatsapp, r.email, r.institution, r.institutionEn, r.transactionId, r.bkashSender].join(" ").toLowerCase().includes(s))
       .slice()
       .reverse();
   }, [rows, q, filter]);
@@ -77,8 +77,8 @@ export default function RegistrationsTab({ call }) {
 
   function exportCsv() {
     downloadCsv("registrations.csv", [
-      ["নাম (বাংলা)", "Name (English)", "শ্রেণি", "প্রতিষ্ঠান", "বিভাগ", "মোবাইল", "ইমেইল", "বিকাশ নম্বর", "TrxID", "স্ট্যাটাস", "তারিখ"],
-      ...(rows || []).map((r) => [r.name, r.nameEn, r.className, r.institution, r.division, csvText(r.phone), r.email, csvText(r.bkashSender), r.transactionId, ST[r.status]?.[0] || r.status, r.createdAt]),
+      ["নাম (বাংলা)", "Name (English)", "শ্রেণি", "প্রতিষ্ঠান", "Institution (English)", "বিভাগ", "মোবাইল", "WhatsApp", "ইমেইল", "বিকাশ নম্বর", "TrxID", "স্ট্যাটাস", "তারিখ"],
+      ...(rows || []).map((r) => [r.name, r.nameEn, r.className, r.institution, r.institutionEn, r.division, csvText(r.phone), csvText(r.whatsapp), r.email, csvText(r.bkashSender), r.transactionId, ST[r.status]?.[0] || r.status, r.createdAt]),
     ]);
   }
 
@@ -133,7 +133,7 @@ export default function RegistrationsTab({ call }) {
         <table className="nq-table w-full">
           <thead>
             <tr>
-              {["নাম", "Name (English)", "শ্রেণি", "প্রতিষ্ঠান", "মোবাইল", "ইমেইল", "বিকাশ নম্বর", "TrxID", "স্ট্যাটাস", "সময়", "কাজ"].map((h) => <th key={h}>{h}</th>)}
+              {["নাম", "Name (English)", "শ্রেণি", "প্রতিষ্ঠান", "Institution (English)", "মোবাইল", "ইমেইল", "বিকাশ নম্বর", "TrxID", "স্ট্যাটাস", "সময়", "কাজ"].map((h) => <th key={h}>{h}</th>)}
             </tr>
           </thead>
           <tbody>
@@ -143,7 +143,8 @@ export default function RegistrationsTab({ call }) {
                 <td>{r.nameEn}</td>
                 <td>{r.className}</td>
                 <td className="max-w-[12rem] truncate" title={r.institution}>{r.institution}</td>
-                <td>{r.phone}</td>
+                <td className="max-w-[12rem] truncate" title={r.institutionEn}>{r.institutionEn}</td>
+                <td>{r.phone}{r.whatsapp && r.whatsapp !== r.phone && <div className="text-[0.68rem] text-[var(--color-greenpen)]">WA: {r.whatsapp}</div>}</td>
                 <td>{r.email}</td>
                 <td>{r.bkashSender}</td>
                 <td>
@@ -161,7 +162,7 @@ export default function RegistrationsTab({ call }) {
               </tr>
             ))}
             {shown.length === 0 && (
-              <tr><td colSpan={11} className="!py-8 text-center text-[var(--color-text)]/60">কোনো নিবন্ধন পাওয়া যায়নি।</td></tr>
+              <tr><td colSpan={12} className="!py-8 text-center text-[var(--color-text)]/60">কোনো নিবন্ধন পাওয়া যায়নি।</td></tr>
             )}
           </tbody>
         </table>

@@ -1,16 +1,18 @@
+import { isRegistrationClosed } from "../lib/useSettings";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import { bn, fmtDateTime } from "../lib/format";
 import Countdown from "../components/Countdown";
+import RegistrationCountdown from "../components/RegistrationCountdown";
 import FireworksArt from "../components/FireworksArt";
 
 const RIBBON = [
-  "বিদায় ২০২৬; স্বাগত ২০২৭",
+  "বিদায় ২০২৬ — স্বাগতম ২০২৭",
   "২০২৬ সালের ঘটনাপ্রবাহের ওপর কুইজ",
   "নববর্ষ কুইজ-২০২৭",
   "সকল শ্রেণির জন্য উন্মুক্ত",
-  "সর্বোচ্চ নম্বর, সর্বনিম্ন সময়-বিজয়ী সেই",
+  "সর্বোচ্চ নম্বর, সর্বনিম্ন সময় — বিজয়ী সেই",
   "অগ্রদূত-এর আয়োজনে",
 ];
 
@@ -51,6 +53,7 @@ export default function Home() {
       .catch(() => {});
   }, []);
 
+  const closed = isRegistrationClosed(settings);
   const fee = settings?.regFee || 16;
   const quiz = settings?.nextQuiz;
   const quizMs = quiz ? new Date(quiz.startAt).getTime() : 0;
@@ -59,7 +62,7 @@ export default function Home() {
     <div>
       {settings?.maintenanceMode && (
         <div className="bg-[var(--color-redpen)] px-4 py-2 text-center text-sm font-semibold text-white">
-          সাইটটি বর্তমানে রক্ষণাবেক্ষণের কাজ চলছে — কিছুক্ষণ পর আবার চেষ্টা করুন।
+          সাইটটি বর্তমানে রক্ষণাবেক্ষণের কাজ চলছে; কিছুক্ষণ পর আবার চেষ্টা করুন।
         </div>
       )}
 
@@ -77,17 +80,26 @@ export default function Home() {
               নববর্ষ <span className="text-[var(--color-marigold)]">কুইজ</span>-২০২৭
             </h1>
             <p className="mt-4 max-w-md text-base leading-relaxed text-[var(--color-paper)]/85">
-              বিদায়ী ২০২৬ সালে যা কিছু ঘটে গেছে, তার ওপর অগ্রদূত আয়োজিত অনলাইন লাইভ কুইজ। সকল শ্রেণির শিক্ষার্থী অংশ নিতে পারবে —
+              বিদায়ী ২০২৬ সালে যা কিছু ঘটে গেছে, তার ওপর অগ্রদূত আয়োজিত অনলাইন লাইভ কুইজ। সকল শ্রেণির শিক্ষার্থী অংশ নিতে পারবে-
               নিবন্ধন ফি মাত্র <b className="text-[var(--color-marigold)]">৳{bn(fee)}</b>।
             </p>
 
+            {!closed && settings?.registrationDeadlineMs > 0 && (
+              <div className="mt-6 max-w-md">
+                <RegistrationCountdown settings={settings} offset={offset} dark onExpire={() => setSettings((s) => ({ ...s, registrationClosed: true }))} />
+              </div>
+            )}
             <div className="mt-7 flex flex-wrap gap-3">
-              <Link
+              {closed ? (
+                <span className="rounded-xl border-2 border-white/40 px-7 py-3 font-display text-base font-extrabold text-white/80">⏰ নিবন্ধন বন্ধ</span>
+              ) : (
+                <Link
                 to="/register"
                 className="rounded-xl bg-[var(--color-marigold)] px-7 py-3 font-display text-base font-extrabold text-[var(--color-ink-dark)] shadow-lg transition hover:-translate-y-0.5 hover:brightness-110"
               >
                 এখনই নিবন্ধন করুন →
               </Link>
+              )}
               <Link
                 to="/student/login"
                 className="rounded-xl border-2 border-[var(--color-paper)]/70 px-7 py-3 font-display text-base font-bold text-[var(--color-paper)] transition hover:bg-[var(--color-paper)] hover:text-[var(--color-ink)]"
@@ -150,7 +162,7 @@ export default function Home() {
       <section className="mx-auto max-w-5xl px-4 py-14">
         <h2 className="nq-serif text-center text-3xl font-black text-[var(--color-ink)]">কেন নববর্ষ কুইজ?</h2>
         <p className="mx-auto mt-2 max-w-lg text-center text-sm text-[var(--color-text)]/70">
-          বিদায়ী বছরের স্মৃতি ঝালিয়ে নতুন বছরের সূচনা-সুষ্ঠু, দ্রুত ও স্বচ্ছ।
+          বিদায়ী বছরের স্মৃতি ঝালিয়ে নতুন বছরের শুরু-সুষ্ঠু, দ্রুত ও স্বচ্ছ।
         </p>
         <div className="mt-9 grid gap-6 sm:grid-cols-2">
           {FEATURES.map((f) => (
@@ -190,7 +202,7 @@ export default function Home() {
             <h2 className="nq-serif text-2xl font-black text-[var(--color-ink)]">কে হবে বিজয়ী?</h2>
             <p className="mt-2 text-sm leading-relaxed text-[var(--color-text)]/85">
               যে শিক্ষার্থী <b>সর্বোচ্চ নম্বর</b> পাবে সে-ই বিজয়ী। একাধিক জনের নম্বর সমান হলে যে <b>সবচেয়ে কম সময়ে</b> কুইজ শেষ করেছে
-              তাকে পুরস্কৃত করা হবে,  আর এই সময় গোনা হবে <b>মিলিসেকেন্ড</b> পর্যন্ত। কুইজ শেষে ফলাফল প্রকাশ করবেন শুধু আয়োজকরা!
+              তাকে পুরস্কৃত করা হবে — আর এই সময় গোনা হবে <b>মিলিসেকেন্ড</b> পর্যন্ত। কুইজ শেষে ফলাফল প্রকাশ করবেন শুধু আয়োজকরা।
             </p>
           </div>
         </div>
@@ -200,7 +212,7 @@ export default function Home() {
       <section className="bg-[var(--color-ink)] py-14 text-[var(--color-paper)]">
         <div className="mx-auto max-w-5xl px-4">
           <h2 className="nq-serif text-center text-3xl font-black">২০২৬-এর পাতা থেকে</h2>
-          <p className="mt-2 text-center text-sm text-[var(--color-paper)]/70">কার্ডে ট্যাপ করে পড়ুন-কুইজের প্রশ্ন আসবে এই বছরের ঘটনা থেকেই</p>
+          <p className="mt-2 text-center text-sm text-[var(--color-paper)]/70">কার্ডে ট্যাপ করে পড়ুন - কুইজের প্রশ্ন আসবে এই বছরের ঘটনা থেকেই</p>
           <div className="mt-8 grid gap-5 md:grid-cols-3">
             {FACTS.map((f, i) => (
               <button key={f.year} type="button" className="nq-fact" onClick={() => setOpenFact(openFact === i ? null : i)}>
@@ -218,12 +230,16 @@ export default function Home() {
       <section className="mx-auto max-w-3xl px-4 py-14 text-center">
         <h2 className="nq-serif text-3xl font-black text-[var(--color-ink)]">নতুন বছরের উৎসবে শামিল হোন</h2>
         <p className="mt-2 text-sm text-[var(--color-text)]/75">মাত্র ৳{bn(fee)} টাকায় নিবন্ধন করে অংশ নিন নববর্ষ কুইজ-২০২৭-এ।</p>
-        <Link
+        {closed ? (
+                <span className="rounded-xl border-2 border-white/40 px-7 py-3 font-display text-base font-extrabold text-white/80">⏰ নিবন্ধন বন্ধ</span>
+              ) : (
+                <Link
           to="/register"
           className="mt-6 inline-block rounded-xl bg-[var(--color-redpen)] px-8 py-3 font-display text-base font-extrabold text-white shadow-lg transition hover:-translate-y-0.5 hover:brightness-110"
         >
           নিবন্ধন শুরু করুন →
         </Link>
+              )}
       </section>
     </div>
   );

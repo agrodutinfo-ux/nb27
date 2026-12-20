@@ -12,11 +12,13 @@ const DEFAULT_RULES = `১. পরীক্ষা শুরুর আগে ন�
 ৬. সন্দেহজনক কার্যকলাপ ধরা পড়লে আয়োজকরা পরীক্ষার মাঝেই আপনার পরীক্ষা বাতিল করতে পারেন।
 ৭. সময় শেষ হলে আপনার দেওয়া উত্তরগুলো স্বয়ংক্রিয়ভাবে জমা হবে।
 ৮. পরীক্ষা শেষে ফলাফল ও সঠিক উত্তর শিক্ষার্থীদের দেখানো হবে না; আয়োজকরা ফলাফল ঘোষণা করবেন।
-৯. একই নম্বর পেলে যে কম সময়ে শেষ করবে (মিলিসেকেন্ডসহ) সে এগিয়ে থাকবে।`;
+৯. একই নম্বর পেলে যে কম সময়ে শেষ করবে (মিলিসেকেন্ডসহ) সে এগিয়ে থাকবে।
+১০. পরীক্ষার ন্যায্যতা যাচাইয়ে প্রতিটি প্রশ্নে সময়, স্ক্রিনে নড়াচড়ার সংখ্যা, ডিভাইসের পরিচিতি ও আইপি ঠিকানা রেকর্ড হয়। অস্বাভাবিক আচরণ ধরা পড়লে আয়োজকরা নম্বর কাটতে বা পরীক্ষা বাতিল করতে পারেন।`;
 
 const blank = () => ({
   id: "",
   title: "নববর্ষ কুইজ-২০২৭",
+  titleEn: "New Year Quiz-2027",
   startAtLocal: "",
   durationMin: 20,
   questionCount: 20,
@@ -24,6 +26,8 @@ const blank = () => ({
   negative: false,
   entryWindowMin: 10,
   maxTabSwitches: 3,
+  perQuestionSec: 0,
+  forceFs: true,
   rules: DEFAULT_RULES,
   status: "draft",
   sendEmail: true,
@@ -78,6 +82,7 @@ export default function QuizzesTab({ call }) {
       api.adminSaveQuiz(t, {
         id: f.id,
         title: f.title.trim(),
+        titleEn: String(f.titleEn || "").trim(),
         startAt: localInputToIso(f.startAtLocal),
         durationMin: +f.durationMin,
         questionCount: +f.questionCount,
@@ -85,6 +90,8 @@ export default function QuizzesTab({ call }) {
         negative: !!f.negative,
         entryWindowMin: +f.entryWindowMin || 0,
         maxTabSwitches: +f.maxTabSwitches || 3,
+        perQuestionSec: Math.max(0, Math.floor(+f.perQuestionSec || 0)),
+        forceFs: f.forceFs !== false,
         rules: f.rules,
         status: f.status,
         sendEmail: !!f.sendEmail,
@@ -179,12 +186,15 @@ export default function QuizzesTab({ call }) {
               <Field label="কুইজের নাম">
                 <input className="input" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
               </Field>
+              <Field label="Quiz Name (in English)" hint="ইংরেজি সনদে কুইজের নাম হিসেবে ছাপা হয়। ফাঁকা থাকলে বাংলা নামই বসবে।">
+                <input className="input" value={form.titleEn || ""} onChange={(e) => setForm({ ...form, titleEn: e.target.value })} placeholder="New Year Quiz-2027" maxLength={120} />
+              </Field>
             </div>
             <Field label="কুইজের তারিখ ও শুরুর সময় (বাংলাদেশ সময়)">
               <input type="datetime-local" className="input" value={form.startAtLocal} onChange={(e) => setForm({ ...form, startAtLocal: e.target.value })} />
             </Field>
             <Field label="পরীক্ষার সময় (মিনিট)" hint="প্রত্যেক শিক্ষার্থী নিজের শুরু থেকে এই সময় পাবে।">
-              <input type="number" min="1" className="input" value={form.durationMin} onChange={(e) => setForm({ ...form, durationMin: e.target.value })} />
+              <input type="number" min="1" className="input" disabled={+form.perQuestionSec > 0} value={+form.perQuestionSec > 0 ? Math.ceil((+form.questionCount || 0) * +form.perQuestionSec / 60) : form.durationMin} onChange={(e) => setForm({ ...form, durationMin: e.target.value })} />
             </Field>
             <Field label="প্রশ্নসংখ্যা" hint={`ব্যাংকের সক্রিয় প্রশ্ন ${bn(activeQ)}টি থেকে র‍্যান্ডমভাবে এতটি যাবে।`}>
               <input type="number" min="1" className="input" value={form.questionCount} onChange={(e) => setForm({ ...form, questionCount: e.target.value })} />
@@ -198,7 +208,17 @@ export default function QuizzesTab({ call }) {
             <Field label="ট্যাব পরিবর্তনের সর্বোচ্চ সতর্কতা" hint="এতবার ট্যাব বদলালে স্বয়ংক্রিয় জমা।">
               <input type="number" min="1" className="input" value={form.maxTabSwitches} onChange={(e) => setForm({ ...form, maxTabSwitches: e.target.value })} />
             </Field>
+            <Field
+              label="প্রশ্ন-ভিত্তিক সময় (সেকেন্ড; ০ = বন্ধ)"
+              hint="চালু করলে প্রতি প্রশ্নে এত সেকেন্ড; শেষ হলে নিজে পরের প্রশ্নে যায়, পেছনে ফেরা যায় না। মোট সময় নিজে হিসাব হয় (প্রশ্ন × সেকেন্ড)। দ্বিতীয় ডিভাইসে ছবি তুলে উত্তর আনা কঠিন করতে ২০–৩০ সেকেন্ড ভালো।"
+            >
+              <input type="number" min="0" max="600" className="input" value={form.perQuestionSec} onChange={(e) => setForm({ ...form, perQuestionSec: e.target.value })} />
+            </Field>
             <div className="flex flex-col justify-center gap-2 rounded-xl border-2 border-[var(--color-paper-line)] bg-white p-3">
+              <label className="flex items-center gap-2 text-sm font-bold">
+                <input type="checkbox" className="h-4 w-4 accent-[var(--color-redpen)]" checked={form.forceFs !== false} onChange={(e) => setForm({ ...form, forceFs: e.target.checked })} />
+                ফুলস্ক্রিন বাধ্যতামূলক (বের হলে প্রশ্ন ঢাকা পড়ে, সময় চলতে থাকে; আইফোনে ব্রাউজার ফুলস্ক্রিন দেয় না বলে সেখানে প্রযোজ্য নয়)
+              </label>
               <label className="flex items-center gap-2 text-sm font-bold">
                 <input type="checkbox" className="h-4 w-4 accent-[var(--color-redpen)]" checked={form.negative} onChange={(e) => setForm({ ...form, negative: e.target.checked })} />
                 নেগেটিভ মার্কিং থাকবে (ভুল উত্তরে প্রশ্নের নম্বরের ২৫% কাটা যাবে)

@@ -6,6 +6,7 @@ import { exitFs, fsSupported, installGuards, isFs, requestFs } from "../lib/guar
 import Countdown, { useCountdown } from "../components/Countdown";
 import Loader from "../components/Loader";
 import ZoomImage from "../components/ZoomImage";
+import { createTelemetry, deviceFingerprint, fetchPublicIp } from "../lib/telemetry";
 
 const MAX_RETRY = 4;
 
@@ -37,6 +38,7 @@ export default function QuizExam() {
   const [needFs, setNeedFs] = useState(false);
   const [doneReason, setDoneReason] = useState("");
   const [blockMsg, setBlockMsg] = useState("");
+  const [qLeft, setQLeft] = useState(0); // প্রশ্ন-ভিত্তিক সময়ে বর্তমান প্রশ্নের বাকি মিলিসেকেন্ড
 
   const answersRef = useRef({});
   const eventsRef = useRef([]);
@@ -47,6 +49,15 @@ export default function QuizExam() {
   const finished = useRef(false);
   const submittingRef = useRef(false);
   const endsAtRef = useRef(0); // অ্যাডমিন সময় বাড়ালে সিঙ্কে নতুন সময় আসে
+  const offsetRef = useRef(0); // সার্ভার-ঘড়ি − ডিভাইস-ঘড়ি
+  const startedRef = useRef(0); // পরীক্ষা শুরুর সার্ভার-সময়
+  const teleRef = useRef(null); // প্রশ্নভিত্তিক আচরণ-তথ্য
+  const fpRef = useRef("");
+  const ipRef = useRef("");
+  const ipSentRef = useRef(false);
+  const perQRef = useRef(0); // প্রশ্ন-ভিত্তিক সময় (মিলিসেকেন্ড; ০ = বন্ধ)
+  const qStartRef = useRef(0); // বর্তমান প্রশ্ন দেখানোর সার্ভার-সময়
+  const fsOutRef = useRef(0); // ফুলস্ক্রিন ছাড়ার সময়
   const annRef = useRef(0);
   const [announce, setAnnounce] = useState([]);
   const seenAnn = useRef(new Set()); // একই ঘোষণা দুবার না দেখানোর জন্য
@@ -122,6 +133,7 @@ export default function QuizExam() {
     if (!ex || syncing.current || finished.current || submittingRef.current) return;
     syncing.current = true;
     const evs = eventsRef.current.splice(0);
+    const taken = teleRef.current ? teleRef.current.take() : {};
     try {
       const res = await api.syncQuiz({
         token,
@@ -131,14 +143,24 @@ export default function QuizExam() {
         events: evs,
         currentIndex: idxRef.current,
         annSince: annRef.current,
+        tele: taken,
+        fp: fpRef.current,
+        ip: ipSentRef.current ? undefined : ipRef.current || undefined,
+        qStartMs: perQRef.current ? Math.round(qStartRef.current) : undefined,
       });
-      if (res.ok) handleStatus(res);
-      else {
+      if (res.ok) {
+        handleStatus(res);
+        if (ipRef.current) ipSentRef.current = true;
+      } else {
         if (res.code === "SUPERSEDED") handleStatus(res);
-        else eventsRef.current.unshift(...evs);
+        else {
+          eventsRef.current.unshift(...evs);
+          teleRef.current?.restore(taken);
+        }
       }
     } catch {
       eventsRef.current.unshift(...evs);
+      teleRef.current?.restore(taken);
     } finally {
       syncing.current = false;
     }
@@ -164,6 +186,9 @@ export default function QuizExam() {
             answers: answersRef.current,
             events: evs,
             reason,
+            tele: teleRef.current ? teleRef.current.take(true) : {},
+            fp: fpRef.current,
+            ip: ipRef.current || undefined,
           });
           if (res.ok || res.data?.status) {
             finished.current = true;
@@ -193,9 +218,13 @@ export default function QuizExam() {
   async function begin() {
     setStarting(true);
     setInfoError("");
-    const fsPromise = requestFs(); // অবশ্যই ক্লিকের সাথে সাথে ডাকতে হয়
+    const wantFs = info?.quiz?.forceFs !== false;
+    const fsPromise = wantFs ? requestFs() : null; // অবশ্যই ক্লিকের সাথে সাথে ডাকতে হয়
+    fpRef.current = deviceFingerprint();
+    ipSentRef.current = false;
+    fetchPublicIp().then((v) => (ipRef.current = v));
     try {
-      const res = await api.startQuiz(token, quizId);
+      const res = await api.startQuiz(token, quizId, { fp: fpRef.current });
       if (!res.ok) {
         setInfoError(res.message || "পরীক্ষা শুরু করা যায়নি।");
         setStarting(false);
@@ -215,12 +244,29 @@ export default function QuizExam() {
       eventsRef.current = [];
       finished.current = false;
       submittingRef.current = false;
+      offsetRef.current = d.serverNow - Date.now();
+      startedRef.current = d.startedAtMs;
+      teleRef.current = createTelemetry(() => Date.now() + offsetRef.current - startedRef.current);
+      perQRef.current = (d.perQuestionSec || 0) * 1000;
+      fsOutRef.current = 0;
+      if (perQRef.current) {
+        // পুনঃপ্রবেশ হলে সময় যতটা পার হয়েছে ততটা প্রশ্ন এগিয়ে যায় — সময় ফেরত পাওয়া যায় না
+        let i = d.currentIndex || 0;
+        let st = d.qStartMs || d.startedAtMs;
+        const nowS = Date.now() + offsetRef.current;
+        while (nowS >= st + perQRef.current && i < d.questions.length - 1) {
+          i += 1;
+          st += perQRef.current;
+        }
+        idxRef.current = i;
+        qStartRef.current = st;
+      }
       setOffset(d.serverNow - Date.now());
       setExam(d);
       setAnswers({ ...answersRef.current });
       setIdx(idxRef.current);
       setTabCount(tabRef.current);
-      setNeedFs(fsSupported() && !isFs());
+      setNeedFs(d.forceFs !== false && fsSupported() && !isFs());
       setPhase("running");
     } catch {
       setInfoError("সার্ভারের সাথে সংযোগ করা যায়নি। আবার চেষ্টা করুন।");
@@ -258,14 +304,34 @@ export default function QuizExam() {
     });
 
     const onFsChange = () => {
-      if (!fsSupported()) return;
+      if (!fsSupported() || exam.forceFs === false) return;
       if (!isFs()) {
         if (!finished.current && !submittingRef.current) {
           pushEvent("fsexit", "");
+          fsOutRef.current = Date.now();
           setNeedFs(true);
         }
-      } else setNeedFs(false);
+      } else {
+        if (fsOutRef.current) {
+          pushEvent("fsback", String(Math.round((Date.now() - fsOutRef.current) / 1000))); // কত সেকেন্ড ফুলস্ক্রিনের বাইরে ছিল
+          fsOutRef.current = 0;
+        }
+        setNeedFs(false);
+      }
     };
+
+    // আচরণ-তথ্য: কিবোর্ডে কী টিপলেন তা নয়, শুধু "নড়াচড়া হয়েছে" গোনা হয়
+    let lastMove = 0;
+    const onInteract = () => teleRef.current?.interact();
+    const onMove = () => {
+      const n = Date.now();
+      if (n - lastMove > 1000) {
+        lastMove = n;
+        onInteract();
+      }
+    };
+    ["pointerdown", "keydown", "touchstart", "wheel", "scroll"].forEach((ev) => document.addEventListener(ev, onInteract, { passive: true, capture: true }));
+    document.addEventListener("pointermove", onMove, { passive: true, capture: true });
     document.addEventListener("fullscreenchange", onFsChange);
     document.addEventListener("webkitfullscreenchange", onFsChange);
 
@@ -273,8 +339,27 @@ export default function QuizExam() {
     const syncId = setInterval(syncNow, syncMs);
 
     const tickId = setInterval(() => {
-      const left = endsAtRef.current - (Date.now() + offset);
+      const nowS = Date.now() + offset;
+      const left = endsAtRef.current - nowS;
       setRemaining(left);
+      if (!document.hidden && document.hasFocus()) teleRef.current?.view(250);
+      if (perQRef.current) {
+        // প্রশ্ন-ভিত্তিক সময়: সময় শেষ হলে নিজে পরের প্রশ্নে যায় (বিলম্ব হলেও সময় ফেরত পাওয়া যায় না)
+        const lastIdx = exam.questions.length - 1;
+        let moved = false;
+        while (nowS >= qStartRef.current + perQRef.current && idxRef.current < lastIdx) {
+          qStartRef.current += perQRef.current;
+          idxRef.current += 1;
+          moved = true;
+        }
+        if (moved) setIdx(idxRef.current);
+        const ql = qStartRef.current + perQRef.current - nowS;
+        setQLeft(ql);
+        if (idxRef.current >= lastIdx && ql <= 0 && !finished.current && !submittingRef.current) {
+          submit("timeout");
+          return;
+        }
+      }
       if (left <= 0 && !finished.current && !submittingRef.current) submit("timeout");
     }, 250);
 
@@ -284,8 +369,17 @@ export default function QuizExam() {
       clearInterval(tickId);
       document.removeEventListener("fullscreenchange", onFsChange);
       document.removeEventListener("webkitfullscreenchange", onFsChange);
+      ["pointerdown", "keydown", "touchstart", "wheel", "scroll"].forEach((ev) => document.removeEventListener(ev, onInteract, { capture: true }));
+      document.removeEventListener("pointermove", onMove, { capture: true });
     };
   }, [phase, exam, offset, pushEvent, submit, syncNow]);
+
+  // প্রতিটি প্রশ্ন সামনে আসার মুহূর্ত রেকর্ড
+  useEffect(() => {
+    if (phase !== "running" || !exam || !teleRef.current) return;
+    const cur = exam.questions[idx];
+    if (cur) teleRef.current.show(cur.id);
+  }, [phase, exam, idx]);
 
   // পরীক্ষা শেষ হলে বডির ক্লাস/ফুলস্ক্রিন পরিষ্কার
   useEffect(() => {
@@ -295,10 +389,16 @@ export default function QuizExam() {
   function choose(qid, displayedIdx) {
     if (answersRef.current[qid] !== undefined || submittingRef.current) return; // একবার বাছলে আর বদলানো যাবে না
     answersRef.current = { ...answersRef.current, [qid]: displayedIdx };
+    teleRef.current?.answered(qid);
     setAnswers(answersRef.current);
   }
 
   function go(i) {
+    if (perQRef.current) {
+      // প্রশ্ন-ভিত্তিক সময়: শুধু সামনে এগোনো যায়, পেছনে নয়
+      if (i <= idxRef.current) return;
+      qStartRef.current = Date.now() + offset;
+    }
     idxRef.current = i;
     setIdx(i);
   }
@@ -362,7 +462,9 @@ export default function QuizExam() {
   const q = qs[idx];
   const answeredCount = Object.keys(answers).length;
   const hideContent = focusLost || devOpen || needFs;
-  const lowTime = remaining > 0 && remaining < 60000;
+  const perQ = !!exam.perQuestionSec;
+  const shownLeft = perQ ? qLeft : remaining;
+  const lowTime = perQ ? qLeft > 0 && qLeft < 6000 : remaining > 0 && remaining < 60000;
   const wm = `${exam.student?.name || ""} • ${exam.student?.phone || ""} • ${(exam.attemptId || "").slice(0, 6)}`;
 
   return (
@@ -385,9 +487,14 @@ export default function QuizExam() {
             </p>
           </div>
           <div className={`rounded-xl border-2 px-3 py-1 text-center font-display text-xl font-extrabold tabular-nums ${lowTime ? "animate-pulse border-[#ff8a8a] bg-[var(--color-redpen)] text-white" : "border-[var(--color-marigold)] text-[var(--color-marigold)]"}`}>
-            ⏱ {fmtClock(remaining)}
+            ⏱ {fmtClock(shownLeft)}
           </div>
         </div>
+        {perQ && (
+          <div className="h-1.5 bg-white/15">
+            <div className="h-full bg-[var(--color-marigold)] transition-[width] duration-200" style={{ width: `${Math.max(0, Math.min(100, (qLeft / (exam.perQuestionSec * 1000)) * 100))}%` }} />
+          </div>
+        )}
       </header>
 
       <main className={`mx-auto max-w-3xl px-4 py-5 ${hideContent ? "nq-hidden-content" : ""}`}>
@@ -427,17 +534,22 @@ export default function QuizExam() {
           </div>
           <p className="mt-3 text-xs text-[var(--color-text)]/60">
             {answers[q.id] !== undefined ? "এই প্রশ্নের উত্তর আর পরিবর্তন করা যাবে না।" : "সতর্কতা: একবার উত্তর বেছে নিলে আর বদলানো যাবে না।"}
+            {perQ && ` প্রতি প্রশ্নে ${bn(exam.perQuestionSec)} সেকেন্ড — সময় শেষ হলে নিজে থেকে পরের প্রশ্নে যাবে, পেছনে ফেরা যাবে না।`}
           </p>
         </section>
 
         {/* নেভিগেশন */}
         <div className="mt-4 flex items-center justify-between gap-3">
-          <button onClick={() => go(Math.max(0, idx - 1))} disabled={idx === 0} className="rounded-xl border-2 border-[var(--color-ink)] px-5 py-2.5 font-display font-bold text-[var(--color-ink)] disabled:opacity-35">
-            ← আগের
-          </button>
+          {perQ ? (
+            <span />
+          ) : (
+            <button onClick={() => go(Math.max(0, idx - 1))} disabled={idx === 0} className="rounded-xl border-2 border-[var(--color-ink)] px-5 py-2.5 font-display font-bold text-[var(--color-ink)] disabled:opacity-35">
+              ← আগের
+            </button>
+          )}
           {idx < qs.length - 1 ? (
             <button onClick={() => go(idx + 1)} className="rounded-xl bg-[var(--color-ink)] px-6 py-2.5 font-display font-bold text-white">
-              পরের →
+              {perQ && answers[q.id] === undefined ? "এড়িয়ে পরের →" : "পরের →"}
             </button>
           ) : (
             <button onClick={() => setConfirmOpen(true)} className="rounded-xl bg-[var(--color-redpen)] px-6 py-2.5 font-display font-bold text-white">
@@ -453,7 +565,8 @@ export default function QuizExam() {
             {qs.map((qq, i) => (
               <button
                 key={qq.id}
-                onClick={() => go(i)}
+                onClick={() => !perQ && go(i)}
+                disabled={perQ}
                 className={`h-9 w-9 rounded-lg border-2 text-sm font-bold ${
                   i === idx
                     ? "border-[var(--color-redpen)] bg-[var(--color-redpen)] text-white"
@@ -633,7 +746,16 @@ function InfoScreen({ info, error, offset, agree, setAgree, starting, onStart, o
   const toStart = useCountdown(startMs, offset);
   const toClose = useCountdown(closeMs, offset);
   const notStarted = toStart && !toStart.expired;
-  const closed = toClose?.expired && info?.myState !== "in_progress";
+  const closed = toClose?.expired && info?.myState !== "in_progress" && !info?.resetPass;
+  const [armed, setArmed] = useState(false);
+  const blockedNow = !!(info && !info.canParticipate);
+
+  // অপেক্ষাকক্ষ: ‘প্রস্তুত’ চেপে রাখলে কাউন্টডাউন শেষে নিজে থেকে শুরু (০–১.৫ সেকেন্ড এলোমেলো দেরিতে, যাতে সবার অনুরোধ একসাথে না যায়)
+  useEffect(() => {
+    if (!armed || !toStart || !toStart.expired || !agree || starting || closed || blockedNow) return undefined;
+    const id = setTimeout(onStart, Math.random() * 1500);
+    return () => clearTimeout(id);
+  }, [armed, toStart?.expired, agree, starting, closed, blockedNow]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!info) {
     return (
@@ -671,7 +793,7 @@ function InfoScreen({ info, error, offset, agree, setAgree, starting, onStart, o
         <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
           {[
             ["প্রশ্ন", `${bn(q.questionCount)}টি`],
-            ["সময়", `${bn(q.durationMin)} মিনিট`],
+            ["সময়", q.perQuestionSec ? `প্রতি প্রশ্নে ${bn(q.perQuestionSec)} সে.` : `${bn(q.durationMin)} মিনিট`],
             ["প্রতি প্রশ্নে", `${bn(q.marksPerQuestion)} নম্বর`],
             ["নেগেটিভ মার্কিং", q.negative ? `${bn(q.negativePct)}% কাটা` : "নেই"],
           ].map(([k, v]) => (
@@ -686,7 +808,7 @@ function InfoScreen({ info, error, offset, agree, setAgree, starting, onStart, o
           <div className="mt-6 rounded-2xl bg-[var(--color-ink)] p-5 text-center text-[var(--color-paper)]">
             <p className="font-display text-sm font-bold text-[var(--color-marigold)]">কুইজ শুরু হতে বাকি</p>
             <Countdown targetMs={startMs} offset={offset} className="mt-3 justify-center" />
-            <p className="mt-3 text-xs opacity-80">নিচের নিয়মগুলো মনোযোগ দিয়ে পড়ে নিন। কাউন্টডাউন শেষ হলে ‘পরীক্ষা শুরু করুন’ চালু হবে।</p>
+            <p className="mt-3 text-xs opacity-80">নিচের নিয়মগুলো মনোযোগ দিয়ে পড়ে নিন। কাউন্টডাউন শেষ হলে ‘পরীক্ষা শুরু করুন’ চালু হবে।<br />🔒 প্রশ্ন শুরুর সময়ের আগে আপনার ব্রাউজারে আসে না — সময় হলে একসাথে আসবে।</p>
           </div>
         )}
 
@@ -696,8 +818,10 @@ function InfoScreen({ info, error, offset, agree, setAgree, starting, onStart, o
           <h2 className="nq-serif text-xl font-black text-[var(--color-redpen)]">পরীক্ষার নিয়মাবলি</h2>
           <div className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-[var(--color-text)]">{q.rules || "কোনো বিশেষ নিয়ম দেওয়া হয়নি।"}</div>
           <div className="mt-4 rounded-lg bg-[var(--color-redpen)]/8 p-3 text-xs leading-relaxed text-[var(--color-redpen)]">
-            <b>নিরাপত্তা নোটিশ:</b> পরীক্ষা ফুলস্ক্রিনে চলবে · {bn(q.maxTabSwitches)} বার ট্যাব/উইন্ডো পরিবর্তন করলে পরীক্ষা স্বয়ংক্রিয়ভাবে জমা হবে · কপি-পেস্ট, রাইট-ক্লিক,
-            স্ক্রিনশট ও প্রিন্ট নিষিদ্ধ · একবার উত্তর বাছলে আর বদলানো যাবে না · সন্দেহজনক কার্যকলাপে অ্যাডমিন যেকোনো সময় পরীক্ষা বাতিল করতে পারেন।
+            <b>নিরাপত্তা নোটিশ:</b> {q.forceFs !== false ? "পরীক্ষা ফুলস্ক্রিনে চলবে (বের হলে প্রশ্ন ঢাকা পড়বে, সময় চলতে থাকবে) · " : ""}{bn(q.maxTabSwitches)} বার ট্যাব/উইন্ডো পরিবর্তন করলে পরীক্ষা স্বয়ংক্রিয়ভাবে জমা হবে · কপি-পেস্ট, রাইট-ক্লিক,
+            স্ক্রিনশট ও প্রিন্ট নিষিদ্ধ · একবার উত্তর বাছলে আর বদলানো যাবে না{q.perQuestionSec ? ` · প্রতি প্রশ্নে ${bn(q.perQuestionSec)} সেকেন্ড, পেছনে ফেরা যাবে না` : ""} · সন্দেহজনক কার্যকলাপে অ্যাডমিন যেকোনো সময় পরীক্ষা বাতিল করতে পারেন।
+            <br />
+            <b>রেকর্ড:</b> নিরাপত্তার জন্য পরীক্ষার সময় প্রতিটি প্রশ্নে কত সময় লেগেছে, স্ক্রিনে নড়াচড়া/স্পর্শের সংখ্যা (কী টিপেছেন তা নয়), ডিভাইসের পরিচিতি ও ইন্টারনেট (আইপি) ঠিকানা রেকর্ড হয়। এগুলো শুধু আয়োজকরা পরীক্ষার ন্যায্যতা যাচাইয়ে ব্যবহার করেন।
           </div>
         </section>
 
@@ -711,6 +835,17 @@ function InfoScreen({ info, error, offset, agree, setAgree, starting, onStart, o
             <span className="text-sm font-semibold">আমি উপরের নিয়মগুলো সম্পূর্ণ পড়েছি এবং সেগুলো মেনে চলতে রাজি আছি।</span>
           </label>
         )}
+
+        {notStarted && agree && !blockedReason && !closed && (
+          <button
+            type="button"
+            onClick={() => setArmed((v) => !v)}
+            className={`mt-3 w-full rounded-xl border-2 px-4 py-2.5 font-display text-sm font-bold ${armed ? "border-[var(--color-greenpen)] bg-[var(--color-greenpen)]/10 text-[var(--color-greenpen)]" : "border-[var(--color-ink)] text-[var(--color-ink)]"}`}
+          >
+            {armed ? "✓ প্রস্তুত — সময় হলে নিজে থেকে শুরু হবে (বাতিল করতে চাপুন)" : "⏱ প্রস্তুত থাকুন: সময় হলে নিজে থেকে শুরু হোক"}
+          </button>
+        )}
+        {armed && notStarted && <p className="mt-1 text-center text-[0.7rem] text-[var(--color-text)]/60">এই পাতা খোলা রাখুন। নিজে-শুরুতে ফুলস্ক্রিন চালু না-ও হতে পারে; তখন ‘ফুলস্ক্রিনে ফিরুন’ বাটন আসবে।</p>}
 
         {!blockedReason && !closed && (
           <button

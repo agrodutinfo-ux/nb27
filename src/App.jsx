@@ -8,6 +8,7 @@ import StudentLogin from "./pages/StudentLogin";
 import VerifyCertificate from "./pages/VerifyCertificate";
 import ForgotPassword from "./pages/ForgotPassword";
 import StudentPortal from "./pages/StudentPortal";
+import Feedback from "./pages/Feedback";
 import Contact from "./pages/Contact";
 import QuizExam from "./pages/QuizExam";
 import FloatingContact from "./components/FloatingContact";
@@ -40,6 +41,7 @@ export default function App() {
         <Route path="/verify" element={<PublicLayout><VerifyCertificate /></PublicLayout>} />
         <Route path="/student/forgot" element={<PublicLayout><ForgotPassword /></PublicLayout>} />
         <Route path="/student" element={<StudentPortal />} />
+        <Route path="/student/feedback/:quizId" element={<PublicLayout><Feedback /></PublicLayout>} />
 
         {/* পরীক্ষার পেজ ইচ্ছাকৃতভাবে সাইট হেডার/ফুটার ছাড়া — ফুলস্ক্রিন এক্সাম মোডের জন্য */}
         <Route path="/quiz/:quizId" element={<QuizExam />} />

@@ -1,6 +1,8 @@
 // নববর্ষ ২০২৭ থিমে সনদপত্র (সার্টিফিকেট) আঁকার কোড — শুধু ক্যানভাস 2D API ব্যবহার করা হয়েছে।
 // এটা ব্রাউজারে (প্রিভিউ/PDF) এবং Node-এ (টেস্ট) একইভাবে চলে। আকার: A4 ল্যান্ডস্কেপ, ১৭৫৪×১২৪০ একক (১৫০ dpi)।
 
+import qrcode from "qrcode-generator";
+
 export const CERT_W = 1754;
 export const CERT_H = 1240;
 
@@ -28,10 +30,31 @@ export const DEFAULT_TEXTS = {
   bodyWinner: "নতুন বছর ২০২৭ উপলক্ষে অগ্রদূত আয়োজিত “{quiz}” অনলাইন লাইভ কুইজে অসাধারণ দক্ষতায় **{rank} স্থান** অর্জন করে বিজয়ীর গৌরব লাভ করেছে। তার এই কৃতিত্বের জন্য আমরা আন্তরিক অভিনন্দন ও শুভ নববর্ষের শুভকামনা জানাই।",
 };
 
+/** ইংরেজি সনদের ডিফল্ট লেখা (অ্যাডমিন ‘সনদের লেখা’ থেকে ইংরেজিতে বদলানো যায়) */
+export const DEFAULT_TEXTS_EN = {
+  orgName: "Agrodut",
+  titleParticipation: "Certificate of Participation",
+  titleWinner: "Certificate of Achievement",
+  ribbon: "{quiz}  ·  Happy New Year 2027",
+  lead: "This is to certify that",
+  bodyParticipation: "has successfully **participated** in the online live quiz “{quiz}”, organised by Agrodut to welcome the New Year 2027. We warmly congratulate the participant on the enthusiasm and effort, and wish a very happy New Year.",
+  bodyWinner: "has secured the **{rank} position** in the online live quiz “{quiz}”, organised by Agrodut to welcome the New Year 2027, with outstanding performance. We heartily congratulate the winner and wish a very happy New Year.",
+};
+
+const CLASS_EN = { প্রথম: "Class One", দ্বিতীয়: "Class Two", তৃতীয়: "Class Three", চতুর্থ: "Class Four", পঞ্চম: "Class Five", ষষ্ঠ: "Class Six", সপ্তম: "Class Seven", অষ্টম: "Class Eight", নবম: "Class Nine", দশম: "Class Ten", একাদশ: "Class Eleven", দ্বাদশ: "Class Twelve", "স্নাতক (অনার্স/ডিগ্রি)": "Undergraduate (Honours/Degree)", স্নাতকোত্তর: "Postgraduate", অন্যান্য: "" };
+/** ইংরেজি সনদে শ্রেণি; ‘অন্যান্য’ হলে ফাঁকা (শুধু প্রতিষ্ঠান ছাপা হয়) */
+export const classLabelEn = (c) => (Object.prototype.hasOwnProperty.call(CLASS_EN, c) ? CLASS_EN[c] : String(c || ""));
+export const ordinalEn = (n) => {
+  const v = +n;
+  const s = ["th", "st", "nd", "rd"];
+  const m = v % 100;
+  return `${v}${s[(m - 20) % 10] || s[m] || s[0]}`;
+};
+
 function fillText(tpl, data) {
   return String(tpl)
     .replace(/\{quiz\}/g, data.quizTitle || "")
-    .replace(/\{rank\}/g, data.rank ? rankWord(data.rank) : "")
+    .replace(/\{rank\}/g, data.rank ? (data.lang === "en" ? ordinalEn(data.rank) : rankWord(data.rank)) : "")
     .replace(/\{nameEn\}/g, data.nameEn || "")
     .replace(/\{name\}/g, data.name || "")
     .replace(/\{class\}/g, data.className || "")
@@ -115,6 +138,29 @@ function withLeaf(ctx, cx, cy, angle, len, wid, fill, stroke, lw) {
   ctx.restore();
 }
 
+
+/** QR কোড: সাদা জমিনে নেভি ঘর, সোনালি কিনারা। স্ক্যান করলে text (যাচাইয়ের লিংক) খোলে */
+function drawQr(ctx, text, cx, cy, size) {
+  const qr = qrcode(0, "M");
+  qr.addData(text);
+  qr.make();
+  const n = qr.getModuleCount();
+  const quiet = 2;
+  const cell = size / (n + quiet * 2);
+  const x0 = cx - size / 2;
+  const y0 = cy - size / 2;
+  ctx.save();
+  ctx.fillStyle = "#ffffff";
+  ctx.strokeStyle = metal(ctx, x0, y0, x0 + size, y0 + size);
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.roundRect ? ctx.roundRect(x0 - 8, y0 - 8, size + 16, size + 16, 12) : ctx.rect(x0 - 8, y0 - 8, size + 16, size + 16);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = NAVY;
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) ctx.fillRect(x0 + (c + quiet) * cell, y0 + (r + quiet) * cell, Math.ceil(cell), Math.ceil(cell));
+  ctx.restore();
+}
 
 /** চার-কোনা ঝিলিক-তারা */
 function sparkle(ctx, x, y, s, fill) {
@@ -495,11 +541,14 @@ export function drawCertificate(ctx, data, imgs) {
   const H = CERT_H;
   const winner = data.kind === "winner";
   const cx = W / 2;
-  const T = { ...DEFAULT_TEXTS };
+  const en = data.lang === "en";
+  const T = { ...(en ? DEFAULT_TEXTS_EN : DEFAULT_TEXTS) };
   Object.entries(data.texts || {}).forEach(([k, v]) => {
     if (typeof v === "string" && v.trim()) T[k] = v;
   });
-  const nameEn = prettyEnglishName(data.nameEn);
+  // ইংরেজি সনদে মূল নাম = ইংরেজি নাম (না থাকলে বাংলা); বাংলা সনদে বাংলা নামের নিচে ইংরেজি নাম
+  const mainName = en ? prettyEnglishName(data.nameEn) || data.name : data.name;
+  const nameEn = en ? "" : prettyEnglishName(data.nameEn);
 
   /* ১) কাগজ, দানা, আলো */
   ctx.fillStyle = PAPER;
@@ -651,7 +700,13 @@ export function drawCertificate(ctx, data, imgs) {
   fireBurst(ctx, cx - 322, logoY + 8, 66, MAGENTA, GOLD, 14);
   sparkle(ctx, cx - 250, logoY - 52, 16, GOLD);
   sparkle(ctx, cx - 396, logoY + 62, 12, TEAL);
-  fireBurst(ctx, cx + 322, logoY + 8, 66, TEAL, GOLD, 14);
+  if (data.verifyUrl) {
+    drawQr(ctx, data.verifyUrl, cx + 322, logoY + 30, 96);
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#4a4f86";
+    setFont(ctx, 400, 17, SANS);
+    ctx.fillText(en ? "Scan to verify" : "স্ক্যান করে যাচাই করুন", cx + 322, logoY + 108);
+  } else fireBurst(ctx, cx + 322, logoY + 8, 66, TEAL, GOLD, 14);
   sparkle(ctx, cx + 250, logoY - 52, 16, GOLD);
   sparkle(ctx, cx + 396, logoY + 62, 12, MAGENTA);
 
@@ -703,9 +758,9 @@ export function drawCertificate(ctx, data, imgs) {
   const sealY = 632;
   if (winner) {
     laurel(ctx, W - 250, sealY + 6, 128);
-    seal(ctx, W - 250, sealY, 92, MAGENTA, rankWord(data.rank), "স্থান", 3);
+    seal(ctx, W - 250, sealY, 92, MAGENTA, en ? ordinalEn(data.rank) : rankWord(data.rank), en ? "Place" : "স্থান", 3);
   } else {
-    seal(ctx, W - 250, sealY, 92, NAVY, "অংশ", "গ্রহণ", 1);
+    seal(ctx, W - 250, sealY, 92, NAVY, en ? "2027" : "অংশ", en ? "Participant" : "গ্রহণ", 1);
   }
   fireBurst(ctx, 215, sealY + 6, 88, MAGENTA, GOLD, 16);
   sparkle(ctx, 120, sealY - 96, 15, TEAL);
@@ -722,9 +777,9 @@ export function drawCertificate(ctx, data, imgs) {
 
   // নাম (হালকা এমবস)
   ctx.fillStyle = "rgba(255,255,255,0.9)";
-  fitText(ctx, data.name, cx + 2, nameY + 2, 400, hasEn ? 84 : 90, SERIF, 960, 40);
+  fitText(ctx, mainName, cx + 2, nameY + 2, 400, hasEn ? 84 : 90, SERIF, 960, 40);
   ctx.fillStyle = NAVY;
-  const nameW = fitText(ctx, data.name, cx, nameY, 400, hasEn ? 84 : 90, SERIF, 960, 40);
+  const nameW = fitText(ctx, mainName, cx, nameY, 400, hasEn ? 84 : 90, SERIF, 960, 40);
   let enW = 0;
   if (hasEn) {
     ctx.fillStyle = "#4a4f86";
@@ -745,7 +800,10 @@ export function drawCertificate(ctx, data, imgs) {
   ctx.fill();
 
   ctx.fillStyle = "#363a62";
-  fitText(ctx, `${classLabel(data.className)}  ·  ${data.institution}`, cx, lineYU + 50, 400, 35, SANS, 1180, 22);
+  const classLine = en
+    ? [classLabelEn(data.className), data.institutionEn || data.institution].filter(Boolean).join("  ·  ")
+    : `${classLabel(data.className)}  ·  ${data.institution}`;
+  fitText(ctx, classLine, cx, lineYU + 50, 400, 35, SANS, 1180, 22);
 
   const parts = templateParts(fillText(winner ? T.bodyWinner : T.bodyParticipation, data), winner ? MAGENTA : NAVY);
   richParagraph(ctx, parts, cx, hasEn ? lineYU + 112 : 826, 1150, hasEn ? 44 : 47, hasEn ? 30 : 31);
@@ -777,6 +835,6 @@ export function drawCertificate(ctx, data, imgs) {
   ctx.textAlign = "center";
   setFont(ctx, 400, 18, SANS);
   ctx.fillStyle = "rgba(90,96,140,0.75)";
-  const foot = [data.dateText ? data.dateText : "", data.serial ? `নং ${data.serial}` : ""].filter(Boolean).join("   ·   ");
+  const foot = [data.dateText ? data.dateText : "", data.serial ? `${en ? "Serial No." : "নং"} ${data.serial}` : ""].filter(Boolean).join("   ·   ");
   ctx.fillText(foot, cx, H - 106);
 }

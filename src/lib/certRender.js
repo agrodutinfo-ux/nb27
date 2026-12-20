@@ -49,21 +49,32 @@ export async function prepareAssets(payload) {
   return { logo, signers: sigs };
 }
 
-const dateText = (iso) => new Date(iso).toLocaleDateString("bn-BD", { timeZone: "Asia/Dhaka", day: "numeric", month: "long", year: "numeric" });
+const dateTextBn = (iso) => new Date(iso).toLocaleDateString("bn-BD", { timeZone: "Asia/Dhaka", day: "numeric", month: "long", year: "numeric" });
+const dateTextEn = (iso) => new Date(iso).toLocaleDateString("en-GB", { timeZone: "Asia/Dhaka", day: "numeric", month: "long", year: "numeric" });
+
+/** QR-এর লিংক: ‘সাইটের লিংক’ সেটিং (না থাকলে বর্তমান সাইট) + /verify?code=সনদ-নম্বর */
+function verifyUrlFor(payload, item) {
+  const base = String(payload.siteUrl || (typeof window !== "undefined" ? window.location.origin : "")).replace(/\/+$/, "");
+  return base && item.serial ? `${base}/verify?code=${encodeURIComponent(item.serial)}` : "";
+}
 
 export function toCertData(payload, item) {
+  const en = payload.lang === "en";
   return {
+    verifyUrl: verifyUrlFor(payload, item),
+    lang: en ? "en" : "bn",
     kind: payload.kind,
     texts: payload.texts || {},
     name: item.name,
     nameEn: item.nameEn || "",
     className: item.className,
     institution: item.institution,
-    quizTitle: payload.quiz.title,
-    dateText: dateText(payload.quiz.startAt),
+    institutionEn: item.institutionEn || "",
+    quizTitle: en ? payload.quiz.titleEn || payload.quiz.title : payload.quiz.title,
+    dateText: (en ? dateTextEn : dateTextBn)(payload.quiz.startAt),
     rank: item.rank,
     serial: item.serial,
-    signers: payload.signers.map((s) => ({ name: s.name, designation: s.designation })),
+    signers: payload.signers.map((s) => (en ? { name: s.nameEn || s.name, designation: s.designationEn || s.designation } : { name: s.name, designation: s.designation })),
   };
 }
 

@@ -23,23 +23,28 @@ const BACKUP_FOLDER = "Noboborsho Quiz Backups";
 const SIG_FOLDER = "Noboborsho Quiz Signatures";
 const SUBMIT_GRACE_MS = 6000; // সময় শেষের পর এতটুকু দেরিতে আসা জমা গ্রহণযোগ্য (নেটওয়ার্ক দেরি)
 
-const REG_HEADERS = ["id", "name", "className", "institution", "division", "phone", "email", "password", "bkashSender", "transactionId", "status", "note", "createdAt", "studentToken", "resetHash", "resetExpires", "resetTries", "resetSentAt", "nameEn"];
+const REG_HEADERS = ["id", "name", "className", "institution", "division", "phone", "email", "password", "bkashSender", "transactionId", "status", "note", "createdAt", "studentToken", "resetHash", "resetExpires", "resetTries", "resetSentAt", "nameEn", "institutionEn", "whatsapp"];
 const NOTICE_HEADERS = ["id", "message", "active", "createdAt"];
 const CONTACT_HEADERS = ["id", "email", "phone", "message", "status", "createdAt"];
 const QUESTION_HEADERS = ["id", "text", "imageUrl", "optionsJson", "correct", "active", "fixedOrder", "createdAt"];
-const QUIZ_HEADERS = ["id", "title", "startAt", "durationMin", "questionCount", "marksPerQuestion", "negative", "entryWindowMin", "maxTabSwitches", "rules", "status", "mailSentAt", "createdAt", "certPublished", "certWinners", "certSigners", "certAuto", "certMailedAt", "certMailNext", "resultPublished", "resultMailedAt", "resultMailNext", "remindMailedAt"];
+const QUIZ_HEADERS = ["id", "title", "startAt", "durationMin", "questionCount", "marksPerQuestion", "negative", "entryWindowMin", "maxTabSwitches", "rules", "status", "mailSentAt", "createdAt", "certPublished", "certWinners", "certSigners", "certAuto", "certMailedAt", "certMailNext", "resultPublished", "resultMailedAt", "resultMailNext", "remindMailedAt", "perQuestionSec", "forceFs", "titleEn", "certLang", "vivaLink", "vivaAt", "vivaNote", "vivaSlots", "feedbackOpen", "feedbackQs"];
 const ATTEMPT_HEADERS = [
   "id", "quizId", "registrationId", "name", "className", "institution", "phone", "status",
   "startedAtMs", "submittedAtMs", "deadlineMs", "orderJson", "answersJson", "answered",
   "tab", "shot", "fsexit", "devtools", "copy", "rightclick", "resumes", "deviceToken",
   "lastSeenMs", "currentIndex", "eventsJson", "score", "correct", "wrong", "unanswered",
   "timeMs", "cancelReason", "submitReason", "createdAt",
+  // নিরাপত্তা-বিশ্লেষণ: প্রশ্নভিত্তিক টেলিমেট্রি, ডিভাইস-পরিচিতি, নম্বর-কর্তন ও রিভিউ
+  "teleJson", "fp", "ip", "qStartMs", "rawScore", "penalty", "penaltyNote", "reviewStatus", "reviewNote",
+  // ভাইভা (বাতিল/অটো-জমা হওয়াদের জন্য) ও রিসেটের পর দেরিতে ঢোকার সুযোগ
+  "vivaStatus", "vivaMailedAt", "vivaScore", "vivaNote", "resetPassUntil", "vivaSlot",
 ];
 
 const CERT_TEXT_KEYS = ["orgName", "titleParticipation", "titleWinner", "ribbon", "lead", "bodyParticipation", "bodyWinner"];
-const DEFAULT_SETTINGS = { regFee: 16, bkashNumber: "01872821870", siteUrl: "", maintenanceMode: "FALSE", syncSeconds: 5, mailRelays: "[]" };
+const DEFAULT_SETTINGS = { registrationDeadline: "", regFee: 16, bkashNumber: "01872821870", siteUrl: "", maintenanceMode: "FALSE", syncSeconds: 5, mailRelays: "[]" };
 const EVENT_COUNTERS = { tab: "tab", shot: "shot", fsexit: "fsexit", devtools: "devtools", copy: "copy", rightclick: "rightclick" };
 const DONE_STATUSES = ["submitted", "auto_submitted", "timeout"];
+const FEEDBACK_HEADERS = ["key", "quizId", "registrationId", "name", "className", "institution", "phone", "answersJson", "createdAt", "updatedAt"];
 
 /* =====================================================================
  * সেটআপ
@@ -59,6 +64,7 @@ function setup() {
     ["Questions", QUESTION_HEADERS],
     ["Quizzes", QUIZ_HEADERS],
     ["Attempts", ATTEMPT_HEADERS],
+    ["Feedback", FEEDBACK_HEADERS],
   ];
   defs.forEach(function (d) {
     let sh = ss.getSheetByName(d[0]);
@@ -109,6 +115,7 @@ function finalizeExpiredTick() {
   finalizeExpired_("");
   try { certAutoTick_(); } catch (e) { Logger.log("certAuto: " + e); }
   try { reminderTick_(); } catch (e) { Logger.log("reminder: " + e); }
+  try { vivaMailTick_(); } catch (e) { Logger.log("viva: " + e); }
 }
 
 /* =====================================================================
@@ -163,7 +170,7 @@ function sheetObjects_(sheet) {
 
 /** যে কলামগুলোর মান সবসময় টেক্সট থাকতে হবে (শুরুর ০ যেন না হারায়, তারিখ-স্ট্রিং যেন তারিখ না হয়ে যায়) */
 // ব্যবহারকারীর লেখা সব টেক্সট-কলাম "@" ফরম্যাটে: ০ হারায় না, আর "=…" দিয়ে শুরু হলেও Sheets সেটাকে সূত্র (formula) হিসেবে চালায় না
-const TEXT_HEADERS = ["phone", "bkashSender", "transactionId", "startAt", "name", "nameEn", "institution", "division", "className", "email", "message", "text", "title", "rules", "note", "detail", "admin", "action", "designation"];
+const TEXT_HEADERS = ["phone", "bkashSender", "transactionId", "startAt", "name", "nameEn", "institution", "institutionEn", "whatsapp", "division", "className", "email", "message", "text", "title", "rules", "note", "detail", "admin", "action", "designation"];
 
 /** নামের সাথে মিলিয়ে সঠিক কলামে নতুন সারি বসায় (হেডারের ক্রম বদলালেও ঠিক থাকে)।
  *  আগে ওই সারির টেক্সট-কলামগুলোকে "@" ফরম্যাট করে নেয়, তাই 01712… কখনো 1712… হয়ে যায় না। */
@@ -258,14 +265,19 @@ function getSettings_() {
 }
 
 function setSettings_(body) {
-  const allowed = ["regFee", "bkashNumber", "siteUrl", "maintenanceMode", "syncSeconds"];
+  const allowed = ["regFee", "bkashNumber", "siteUrl", "maintenanceMode", "syncSeconds", "registrationDeadline"];
   const sh = getSheet_("Settings");
   const rows = sh.getDataRange().getValues();
   const idx = {};
   for (let i = 1; i < rows.length; i++) idx[rows[i][0]] = i + 1;
   allowed.forEach(function (k) {
     if (body[k] === undefined) return;
-    putSetting_(sh, idx[k], k, k === "bkashNumber" ? normPhone_(body[k]) : body[k]);
+    let v = k === "bkashNumber" ? normPhone_(body[k]) : body[k];
+    if (k === "registrationDeadline") { // ফাঁকা = ডেডলাইন নেই; নইলে সঠিক তারিখ-সময় (ISO) হতে হবে
+      v = String(v || "").trim();
+      if (v && isNaN(new Date(v).getTime())) return;
+    }
+    putSetting_(sh, idx[k], k, v);
   });
   cacheDrop_(["settings_v1", "public_v1"]);
 }
@@ -275,8 +287,16 @@ function putSetting_(sh, row, key, value) {
   const r = row || sh.getLastRow() + 1;
   if (!row) sh.getRange(r, 1).setValue(key);
   const cell = sh.getRange(r, 2);
-  if (key === "bkashNumber") cell.setNumberFormat("@");
-  cell.setValue(key === "bkashNumber" ? String(value) : value);
+  if (key === "bkashNumber" || key === "registrationDeadline") cell.setNumberFormat("@");
+  cell.setValue(key === "bkashNumber" || key === "registrationDeadline" ? String(value) : value);
+}
+
+/** নিবন্ধনের শেষ সময় (মিলিসেকেন্ড); ০ = ডেডলাইন নেই */
+function regDeadlineMs_() {
+  const raw = getSettings_().registrationDeadline;
+  if (!raw) return 0;
+  const ms = new Date(raw instanceof Date ? raw : String(raw)).getTime();
+  return isNaN(ms) ? 0 : ms;
 }
 
 function syncSeconds_() {
@@ -299,12 +319,14 @@ function publicSettings_() {
       bkashNumber: normPhone_(s.bkashNumber),
       siteUrl: String(s.siteUrl || ""),
       maintenanceMode: s.maintenanceMode,
+      registrationDeadlineMs: regDeadlineMs_(),
       syncSeconds: syncSeconds_(),
       nextQuiz: n ? { id: n.id, title: n.title, startAt: n.startAt, durationMin: n.durationMin, questionCount: n.questionCount } : null,
     };
     cachePut_("public_v1", p, 15);
   }
   p.serverNow = Date.now();
+  p.registrationClosed = p.registrationDeadlineMs > 0 && p.serverNow > p.registrationDeadlineMs;
   return p;
 }
 
@@ -429,7 +451,7 @@ function deleteAdmin_(token, username) {
 
 function regFromRow_(o) {
   return {
-    id: o.id, name: o.name, nameEn: String(o.nameEn || ""), className: o.className, institution: o.institution, division: o.division,
+    id: o.id, name: o.name, nameEn: String(o.nameEn || ""), className: o.className, institution: o.institution, institutionEn: String(o.institutionEn || ""), whatsapp: normPhone_(o.whatsapp), division: o.division,
     phone: normPhone_(o.phone), email: String(o.email || ""), status: o.status || "pending", note: o.note || "",
     _row: o._row,
   };
@@ -438,18 +460,40 @@ function regFromRow_(o) {
 const CLASS_LIST = ["প্রথম", "দ্বিতীয়", "তৃতীয়", "চতুর্থ", "পঞ্চম", "ষষ্ঠ", "সপ্তম", "অষ্টম", "নবম", "দশম", "একাদশ", "দ্বাদশ", "স্নাতক (অনার্স/ডিগ্রি)", "স্নাতকোত্তর", "অন্যান্য"];
 const DIVISION_LIST = ["ঢাকা", "চট্টগ্রাম", "রাজশাহী", "খুলনা", "বরিশাল", "সিলেট", "রংপুর", "ময়মনসিংহ", "কুমিল্লা"];
 
+/** বাংলা নাম: শুধু বাংলা অক্ষর/কার-চিহ্ন/হসন্ত (ZWJ, ZWNJ সহ), স্পেস, ডট (মো.) ও হাইফেন। ইংরেজি অক্ষর, সংখ্যা ও অন্য চিহ্ন একদম নয়। */
+const BN_NAME_RE = /^[\u0985-\u09B9\u09CE\u09DC-\u09DF\u09E0-\u09E1][\u0981-\u09E3\u200C\u200D .\-]*$/;
+const EN_NAME_RE = /^[A-Za-z][A-Za-z .'\-]{1,79}$/;
+
+/** নাম দুটো ঠিক থাকলে "", নইলে বাংলায় ভুলের বার্তা */
+function namesError_(name, nameEn) {
+  if (name.length < 2) return "নাম খুব ছোট";
+  if (!BN_NAME_RE.test(name) || !/[\u0985-\u09B9\u09CE\u09DC-\u09DF]/.test(name)) {
+    return "‘শিক্ষার্থীর নাম (বাংলায়)’ ঘরে শুধু বাংলা অক্ষরে নাম লিখুন — ইংরেজি অক্ষর, সংখ্যা বা অন্য চিহ্ন চলবে না";
+  }
+  if (!EN_NAME_RE.test(nameEn)) return "‘Student’s Name (in English)’ ঘরে ইংরেজি অক্ষরে নাম লিখুন (শুধু ইংরেজি অক্ষর, স্পেস, ডট ও হাইফেন)";
+  return "";
+}
+
+const INST_EN_RE = /^[A-Za-z0-9][A-Za-z0-9 .,'&()\/\-]{1,119}$/;
+
 function registerStudent_(d) {
+  const dl = regDeadlineMs_();
+  if (dl && Date.now() > dl) return "নিবন্ধনের সময়সীমা শেষ হয়ে গেছে। আর নতুন নিবন্ধন গ্রহণ করা হচ্ছে না।";
   const sh = getSheet_("Registrations");
   const name = safeText_(d.name, 80);
   const nameEn = safeText_(d.nameEn, 80);
   const institution = safeText_(d.institution, 120);
+  const institutionEn = safeText_(d.institutionEn, 120);
+  const whatsapp = d.whatsapp ? normPhone_(d.whatsapp) : "";
+  if (whatsapp && !/^01[0-9]{9}$/.test(whatsapp)) return "WhatsApp নম্বর সঠিক নয় (01XXXXXXXXX) — না থাকলে ঘরটি ফাঁকা রাখুন";
   const phone = normPhone_(d.phone);
   const email = String(d.email || "").trim().toLowerCase();
   const bkash = normPhone_(d.bkashSender);
   const trx = safeText_(d.transactionId, 40).replace(/\s/g, "");
   if (name.length < 2 || institution.length < 2 || !d.password) return "প্রয়োজনীয় তথ্য অনুপস্থিত বা খুব ছোট";
-  if (!/[\u0980-\u09FF]/.test(name)) return "‘শিক্ষার্থীর নাম (বাংলায়)’ ঘরে বাংলা অক্ষরে নাম লিখুন";
-  if (!/^[A-Za-z][A-Za-z .'\-]{1,79}$/.test(nameEn)) return "‘Student’s Name (in English)’ ঘরে ইংরেজি অক্ষরে নাম লিখুন (শুধু ইংরেজি অক্ষর, স্পেস, ডট ও হাইফেন)";
+  const nameErr = namesError_(name, nameEn);
+  if (nameErr) return nameErr;
+  if (!INST_EN_RE.test(institutionEn)) return "‘Institution Name (in English)’ ঘরে প্রতিষ্ঠানের নাম ইংরেজিতে লিখুন (ইংরেজি অক্ষর, সংখ্যা, স্পেস ও . , & ( ) - / চলবে)";
   if (CLASS_LIST.indexOf(d.className) < 0) return "শ্রেণি ঠিক নেই";
   if (d.division && DIVISION_LIST.indexOf(d.division) < 0) return "বিভাগ ঠিক নেই";
   if (!/^01[0-9]{9}$/.test(phone)) return "সঠিক মোবাইল নম্বর দিন (০১ দিয়ে শুরু, ১১ ডিজিট)";
@@ -464,13 +508,69 @@ function registerStudent_(d) {
     }
   }
   const obj = {
-    id: uuid_(), name: name, nameEn: nameEn, className: d.className, institution: institution, division: d.division || "",
+    id: uuid_(), name: name, nameEn: nameEn, className: d.className, institution: institution, institutionEn: institutionEn, whatsapp: whatsapp, division: d.division || "",
     phone: phone, email: email, password: hashPw_(d.password), bkashSender: bkash,
     transactionId: trx, status: "pending", note: "", createdAt: new Date().toISOString(), studentToken: "",
   };
   appendByHeaders_(sh, obj);
   notifyRegistered_(obj);
   return "";
+}
+
+/** শিক্ষার্থী নিজে পরে প্রোফাইল শুধরে নিতে পারে: নাম (বাংলা/ইংরেজি), শ্রেণি, প্রতিষ্ঠান, বিভাগ।
+ *  মোবাইল ও ইমেইল বদলানো যায় না (লগইন ও পেমেন্ট যাচাইয়ের পরিচয়)। পরীক্ষা চলাকালীন বদল বন্ধ। */
+function updateProfile_(reg, token, d) {
+  const name = safeText_(d.name, 80);
+  const nameEn = safeText_(d.nameEn, 80);
+  const institution = safeText_(d.institution, 120);
+  const institutionEn = safeText_(d.institutionEn, 120);
+  const whatsapp = d.whatsapp ? normPhone_(d.whatsapp) : "";
+  if (whatsapp && !/^01[0-9]{9}$/.test(whatsapp)) return { error: "WhatsApp নম্বর সঠিক নয় (01XXXXXXXXX)" };
+  const division = String(d.division || "");
+  const nameErr = namesError_(name, nameEn);
+  if (nameErr) return { error: nameErr };
+  if (institution.length < 2) return { error: "প্রতিষ্ঠানের নাম লিখুন" };
+  if (!INST_EN_RE.test(institutionEn)) return { error: "‘Institution Name (in English)’ ঘরে প্রতিষ্ঠানের নাম ইংরেজিতে লিখুন" };
+  if (CLASS_LIST.indexOf(d.className) < 0) return { error: "শ্রেণি ঠিক নেই" };
+  if (division && DIVISION_LIST.indexOf(division) < 0) return { error: "বিভাগ ঠিক নেই" };
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const mine = attemptsForReg_(reg.id);
+    if (mine.some(function (c) { return c.a.status === "in_progress"; })) {
+      return { error: "পরীক্ষা চলাকালীন প্রোফাইল বদলানো যাবে না। পরীক্ষা শেষ হলে আবার চেষ্টা করুন।" };
+    }
+    const sh = getSheet_("Registrations");
+    ensureHeaders_(sh, REG_HEADERS);
+    const hs = headers_(sh);
+    const row = findRow_(sh, reg.id, 1);
+    if (row < 0) return { error: "নিবন্ধন পাওয়া যায়নি" };
+    const old = rowToObj_(hs, sh.getRange(row, 1, 1, hs.length).getValues()[0]);
+    const nu = { name: name, nameEn: nameEn, className: d.className, institution: institution, institutionEn: institutionEn, whatsapp: whatsapp, division: division };
+    Object.keys(nu).forEach(function (k) {
+      const c = hs.indexOf(k) + 1;
+      if (c > 0) sh.getRange(row, c).setNumberFormat("@").setValue(nu[k]);
+    });
+    // এই শিক্ষার্থীর আগের অংশগ্রহণ-রেকর্ডেও নতুন নাম/শ্রেণি/প্রতিষ্ঠান বসে — ফলাফল ও সনদ একই তথ্য দেখায়
+    if (mine.length) {
+      const ash = getSheet_("Attempts");
+      mine.forEach(function (c) {
+        ["name", "className", "institution"].forEach(function (k) {
+          const col = c.hs.indexOf(k) + 1;
+          if (col > 0) ash.getRange(c.row, col).setNumberFormat("@").setValue(nu[k]);
+        });
+      });
+    }
+    cacheDrop_(["st_" + token]);
+    const changed = Object.keys(nu).filter(function (k) { return String(old[k] || "") !== String(nu[k]); });
+    if (changed.length) {
+      audit_("শিক্ষার্থী: " + String(old.name || "").slice(0, 40), "প্রোফাইল বদল", changed.join(", ") + " — " + String(old.email || ""));
+    }
+    return { profile: { name: name, nameEn: nameEn, className: nu.className, institution: institution, institutionEn: institutionEn, whatsapp: whatsapp, division: division } };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function findRegByContact_(phone, email) {
@@ -702,6 +802,8 @@ function quizFromRow_(o) {
     rules: String(o.rules || ""), status: o.status || "draft", mailSentAt: o.mailSentAt ? toIso_(o.mailSentAt) : "",
     remindMailedAt: o.remindMailedAt ? toIso_(o.remindMailedAt) : "", resultPublished: isTrue_(o.resultPublished), resultMailedAt: o.resultMailedAt ? toIso_(o.resultMailedAt) : "", resultMailNext: parseInt(o.resultMailNext, 10) || 0,
     certAuto: isTrue_(o.certAuto), certMailedAt: o.certMailedAt ? toIso_(o.certMailedAt) : "", certMailNext: parseInt(o.certMailNext, 10) || 0, certPublished: isTrue_(o.certPublished), certWinners: isNaN(parseInt(o.certWinners, 10)) ? 3 : Math.max(0, parseInt(o.certWinners, 10)), certSigners: pj_(o.certSigners, []),
+    titleEn: String(o.titleEn || ""), certLang: String(o.certLang) === "en" ? "en" : "bn", vivaLink: String(o.vivaLink || ""), vivaAt: String(o.vivaAt || ""), vivaNote: String(o.vivaNote || ""), vivaSlots: pj_(o.vivaSlots, []), feedbackOpen: isTrue_(o.feedbackOpen), feedbackQs: pj_(o.feedbackQs, []),
+    perQuestionSec: Math.max(0, parseInt(o.perQuestionSec, 10) || 0), forceFs: o.forceFs === "" || o.forceFs === undefined ? true : isTrue_(o.forceFs),
   };
 }
 
@@ -725,9 +827,12 @@ function saveQuiz_(b) {
   if (+b.questionCount < 1) return { error: "প্রশ্নসংখ্যা কমপক্ষে ১ হতে হবে" };
   if (+b.questionCount > active) return { error: "প্রশ্ন ব্যাংকে সক্রিয় প্রশ্ন আছে মাত্র " + active + "টি" };
   if (+b.durationMin < 1) return { error: "সময়কাল কমপক্ষে ১ মিনিট হতে হবে" };
+  const perQ = Math.floor(+b.perQuestionSec || 0);
+  if (perQ !== 0 && (perQ < 5 || perQ > 600)) return { error: "প্রশ্ন-ভিত্তিক সময় ০ (বন্ধ) অথবা ৫ থেকে ৬০০ সেকেন্ডের মধ্যে দিন" };
   const obj = {
-    id: b.id || uuid_(), title: String(b.title).trim(), startAt: new Date(startMs).toISOString().replace("Z", "+00:00"),
-    durationMin: +b.durationMin, questionCount: +b.questionCount, marksPerQuestion: +b.marksPerQuestion || 1,
+    id: b.id || uuid_(), title: String(b.title).trim(), titleEn: String(b.titleEn || "").trim().slice(0, 120), certLang: "bn", vivaLink: "", vivaAt: "", vivaNote: "", vivaSlots: "[]", feedbackOpen: "FALSE", feedbackQs: "[]", startAt: new Date(startMs).toISOString().replace("Z", "+00:00"),
+    durationMin: perQ > 0 ? Math.max(1, Math.ceil(+b.questionCount * perQ / 60)) : +b.durationMin, questionCount: +b.questionCount, marksPerQuestion: +b.marksPerQuestion || 1,
+    perQuestionSec: perQ, forceFs: b.forceFs === false ? "FALSE" : "TRUE",
     negative: b.negative ? "TRUE" : "FALSE", entryWindowMin: Math.max(0, +b.entryWindowMin || 0), maxTabSwitches: Math.max(1, +b.maxTabSwitches || 3),
     rules: String(b.rules || ""), status: b.status === "published" ? "published" : "draft", mailSentAt: "", createdAt: new Date().toISOString(),
     certPublished: "FALSE", certWinners: 3, certSigners: "[]", certAuto: "FALSE", certMailedAt: "", certMailNext: 0, resultPublished: "FALSE", resultMailedAt: "", resultMailNext: 0, remindMailedAt: "",
@@ -743,6 +848,13 @@ function saveQuiz_(b) {
     obj.certWinners = old.certWinners === "" || old.certWinners === undefined ? 3 : old.certWinners;
     obj.certSigners = old.certSigners || "[]";
     obj.certAuto = old.certAuto || "FALSE";
+    obj.certLang = old.certLang === "en" ? "en" : "bn";
+    obj.vivaLink = old.vivaLink || "";
+    obj.vivaAt = old.vivaAt || "";
+    obj.vivaNote = old.vivaNote || "";
+    obj.vivaSlots = JSON.stringify(old.vivaSlots || []);
+    obj.feedbackOpen = old.feedbackOpen ? "TRUE" : "FALSE";
+    obj.feedbackQs = JSON.stringify(old.feedbackQs || []);
     obj.certMailedAt = old.certMailedAt || "";
     obj.certMailNext = old.certMailNext || 0;
     obj.resultPublished = old.resultPublished || "FALSE";
@@ -836,7 +948,7 @@ function saveAttempt_(ctx) {
   writeRow_(getSheet_("Attempts"), ctx.row, ctx.hs, ctx.a);
 }
 
-function attemptsForReg_(regId) {
+function attemptsForReg_(regId, includeReset) {
   const sh = getSheet_("Attempts");
   const last = sh.getLastRow();
   if (last < 2) return [];
@@ -846,7 +958,7 @@ function attemptsForReg_(regId) {
   return cells.map(function (c) {
     const row = c.getRow();
     return { row: row, hs: hs, a: rowToObj_(hs, sh.getRange(row, 1, 1, hs.length).getValues()[0]) };
-  }).filter(function (c) { return c.a.status !== "reset"; });
+  }).filter(function (c) { return includeReset || c.a.status !== "reset"; });
 }
 
 function allAttempts_(quizId) {
@@ -854,6 +966,14 @@ function allAttempts_(quizId) {
   const hs = headers_(sh);
   const list = sheetObjects_(sh).filter(function (a) { return a.status !== "reset" && (!quizId || String(a.quizId) === String(quizId)); });
   return { hs: hs, list: list };
+}
+
+/** অ্যাডমিন রিসেট করার সময় ‘দেরিতে ঢোকার সুযোগ’ দিলে সেই সময় পর্যন্ত প্রবেশের সময়সীমা শিথিল */
+function resetPass_(regId, quizId) {
+  const now = Date.now();
+  return attemptsForReg_(regId, true).some(function (c) {
+    return c.a.status === "reset" && String(c.a.quizId) === String(quizId) && +c.a.resetPassUntil > now;
+  });
 }
 
 function attemptState_(a) {
@@ -893,6 +1013,7 @@ function finalizeAttempt_(ctx, quiz, status, reason, qmap) {
   const now = Date.now();
   const s = scoreAttempt_(a, quiz, qmap || questionMap_());
   a.status = status;
+  if (status === "auto_submitted" && quiz.vivaLink) a.vivaStatus = "pending"; // নিয়ম ভঙ্গে অটো-জমা → ভাইভা
   a.submitReason = reason || "";
   a.submittedAtMs = status === "timeout" ? Math.min(now, +a.deadlineMs) : now;
   a.timeMs = Math.max(0, a.submittedAtMs - +a.startedAtMs);
@@ -919,23 +1040,74 @@ function finalizeExpired_(quizId) {
   });
 }
 
+/** ডিভাইস-পরিচিতি (ক্লায়েন্টের হ্যাশ) ও আইপি — শুধু নিরাপদ অক্ষর, ছোট দৈর্ঘ্য */
+function cleanFp_(v) { const s = String(v || "").toLowerCase(); return /^[0-9a-f]{8,64}$/.test(s) ? s : ""; }
+function cleanIp_(v) { const s = String(v || ""); return /^[0-9a-fA-F:.]{3,45}$/.test(s) ? s : ""; }
+
+/** টেলিমেট্রি: { প্রশ্ন-আইডি: [দেখানো, প্রথম-নড়াচড়া, উত্তর, নড়াচড়ার-সংখ্যা, দেখার-সময়] } — সময়গুলো পরীক্ষা-শুরু থেকে মিলিসেকেন্ডে */
+function mergeTele_(a, byQ, incoming) {
+  const tele = pj_(a.teleJson, {});
+  if (!incoming || typeof incoming !== "object") return tele;
+  const num = function (v) { const n = Math.round(+v); return isFinite(n) && n >= 0 && n <= 14400000 ? n : null; };
+  Object.keys(incoming).slice(0, 80).forEach(function (qid) {
+    if (!byQ[qid] || !Array.isArray(incoming[qid])) return;
+    const inc = incoming[qid];
+    const cur = tele[qid] || [null, null, null, 0, 0];
+    for (let k = 0; k < 3; k++) { const v = num(inc[k]); if (cur[k] === null && v !== null) cur[k] = v; } // প্রথম মানটাই থাকে
+    cur[3] = Math.max(cur[3] || 0, Math.min(5000, num(inc[3]) || 0));
+    cur[4] = Math.max(cur[4] || 0, num(inc[4]) || 0);
+    tele[qid] = cur;
+  });
+  a.teleJson = JSON.stringify(tele);
+  return tele;
+}
+
 /** সিঙ্ক/জমার সময় উত্তর ও ইভেন্ট মিলিয়ে নেয় */
 function applySync_(ctx, quiz, body, now) {
   const a = ctx.a;
   const order = pj_(a.orderJson, []);
   const answers = pj_(a.answersJson, {});
   const byQ = {};
-  order.forEach(function (it) { byQ[it.q] = it; });
+  const posOf = {};
+  order.forEach(function (it, i) { byQ[it.q] = it; posOf[it.q] = i; });
+  const tele = mergeTele_(a, byQ, body.tele);
+  const newFp = cleanFp_(body.fp);
+  if (newFp) {
+    if (a.fp && String(a.fp) !== newFp) {
+      const evx = pj_(a.eventsJson, []);
+      evx.push({ t: now, type: "devchg", detail: "ডিভাইস বদল" });
+      a.eventsJson = JSON.stringify(evx.slice(-120));
+    }
+    a.fp = newFp;
+  }
+  if (cleanIp_(body.ip)) a.ip = cleanIp_(body.ip);
+  if (body.qStartMs !== undefined && isFinite(+body.qStartMs)) a.qStartMs = Math.min(now + 5000, Math.max(+a.startedAtMs, +body.qStartMs));
 
+  const lateEvents = [];
   if (now <= +a.deadlineMs + SUBMIT_GRACE_MS) {
     const incoming = body.answers || {};
+    const perQ = quiz.perQuestionSec > 0 ? quiz.perQuestionSec * 1000 : 0;
     Object.keys(incoming).forEach(function (qid) {
       if (answers[qid] || !byQ[qid]) return; // একবার দেওয়া উত্তর বদলানো যাবে না
       const d = parseInt(incoming[qid], 10);
       const perm = byQ[qid].p;
       if (isNaN(d) || d < 0 || d >= perm.length) return;
+      if (perQ) {
+        // প্রশ্ন-ভিত্তিক সময়: k-তম প্রশ্নের উত্তর শুরু + (k+১)×সময় পর্যন্তই গ্রহণযোগ্য (ছোট নেটওয়ার্ক-ছাড় সহ)
+        const end = +a.startedAtMs + (posOf[qid] + 1) * perQ;
+        const grace = (syncSeconds_() + 4) * 1000;
+        const tl = tele[qid];
+        const byArrival = now <= end + grace;
+        const byClock = tl && tl[2] !== null && +a.startedAtMs + tl[2] <= end + 1500 && now <= end + 60000; // দেরিতে পৌঁছালেও উত্তর সময়মতো দেওয়া হলে
+        if (!byArrival && !byClock) { lateEvents.push(posOf[qid] + 1); return; }
+      }
       answers[qid] = { d: d, o: perm[d], t: now };
     });
+  }
+  if (lateEvents.length) {
+    const evl = pj_(a.eventsJson, []);
+    lateEvents.forEach(function (n) { evl.push({ t: now, type: "late", detail: "প্রশ্ন " + n }); });
+    a.eventsJson = JSON.stringify(evl.slice(-120));
   }
   a.answersJson = JSON.stringify(answers);
   a.answered = Object.keys(answers).length;
@@ -972,44 +1144,76 @@ function answersForClient_(a) {
 
 /* ---------- শিক্ষার্থীর কাজ ---------- */
 
+/** পোর্টালে ‘মতামত দিন’ বাটনের অবস্থা: null (দেখাবে না) বা { done } */
+function feedbackStateFor_(q, reg, a) {
+  if (!q.feedbackOpen || !q.feedbackQs.length || !a || a.status === "in_progress") return null;
+  const sh = feedbackSheet_();
+  return { done: findRow_(sh, q.id + "|" + reg.id, 1) > 0 };
+}
+
+/** শিক্ষার্থীর পোর্টালে ভাইভা-কার্ডের তথ্য (শুধু বাতিল/অটো-জমা ও ভাইভার ধাপে থাকলে) */
+function vivaCardFor_(q, a) {
+  if (!a || !q.vivaLink) return null;
+  const v = String(a.vivaStatus || "");
+  if (!v || (a.status !== "cancelled" && a.status !== "auto_submitted")) return null;
+  const sl = slotFor_(q, a);
+  return { status: v, reason: a.status, link: v === "pending" && sl ? sl.link : "", at: sl ? sl.at : "", waitingSlot: !sl, note: q.vivaNote, score: v === "done" ? +a.vivaScore || 0 : null };
+}
+
 function studentMe_(reg) {
   const now = Date.now();
-  const mine = attemptsForReg_(reg.id);
+  const everyAttempt = attemptsForReg_(reg.id, true);
+  const mine = everyAttempt.filter(function (c) { return c.a.status !== "reset"; });
+  const passByQuiz = {}; // রিসেটের পর দেরিতে ঢোকার সুযোগ আছে কি
+  everyAttempt.forEach(function (c) { if (c.a.status === "reset" && +c.a.resetPassUntil > Date.now()) passByQuiz[c.a.quizId] = true; });
   const byQuiz = {};
   mine.forEach(function (c) { byQuiz[c.a.quizId] = c.a; });
   const quizzes = allQuizzes_()
     .filter(function (q) {
       if (q.status !== "published") return false;
       const start = new Date(q.startAt).getTime();
-      return now <= quizEndMs_(q) + 3600000 || (byQuiz[q.id] && now - start < 3 * 86400000);
+      return now <= quizEndMs_(q) + 3600000 || (byQuiz[q.id] && now - start < 3 * 86400000) || (byQuiz[q.id] && String(byQuiz[q.id].vivaStatus) === "pending");
     })
     .sort(function (a, b) { return new Date(a.startAt) - new Date(b.startAt); })
     .map(function (q) {
       return {
         id: q.id, title: q.title, startAt: q.startAt, durationMin: q.durationMin, questionCount: q.questionCount,
         entryWindowMin: q.entryWindowMin, myState: attemptState_(byQuiz[q.id]),
+        feedback: feedbackStateFor_(q, reg, byQuiz[q.id]),
+        resetPass: !!passByQuiz[q.id],
+        viva: vivaCardFor_(q, byQuiz[q.id]),
       };
     });
   const certs = [];
   allQuizzes_().forEach(function (q) {
     const a = byQuiz[q.id];
-    if (!q.certPublished || !a || DONE_STATUSES.indexOf(a.status) < 0) return;
+    if (!q.certPublished || !a || !isDone_(a)) return;
     certs.push({ quizId: q.id, title: q.title, startAt: q.startAt, winnerRank: q.certWinners ? winnersMap_(q, false)[a.id] || 0 : 0 });
   });
   const results = [];
   allQuizzes_().forEach(function (q) {
     const a = byQuiz[q.id];
-    if (!q.resultPublished || !a || DONE_STATUSES.indexOf(a.status) < 0) return;
+    if (!q.resultPublished || !a || !isDone_(a)) return;
     results.push(Object.assign({ quizId: q.id, title: q.title, startAt: q.startAt, negative: q.negative, negativePct: q.negativePct }, resultOf_(a, q)));
   });
   return {
     serverNow: now,
     certs: certs,
     results: results,
-    profile: { name: reg.name, nameEn: String(reg.nameEn || ""), className: reg.className, institution: reg.institution, status: reg.status, note: reg.note },
+    profile: { name: reg.name, nameEn: String(reg.nameEn || ""), className: reg.className, institution: reg.institution, institutionEn: String(reg.institutionEn || ""), whatsapp: String(reg.whatsapp || ""), division: String(reg.division || ""), status: reg.status, note: reg.note },
     notices: listActiveNotices_(),
     quizzes: quizzes,
   };
+}
+
+/** শিক্ষার্থীকে কুইজের তথ্য দেখানোর সময় ভাইভার লিংক লুকানো (শুধু বাতিল/অটো-জমা হওয়া নিজের জন্য খোলা) */
+function studentQuizView_(quiz, a) {
+  const q = Object.assign({}, quiz);
+  const mine = a && (a.status === "cancelled" || a.status === "auto_submitted") && String(a.vivaStatus || "") !== "";
+  delete q.vivaSlots;
+  delete q.feedbackQs;
+  if (!mine) { delete q.vivaLink; delete q.vivaAt; delete q.vivaNote; }
+  return q;
 }
 
 function quizInfo_(reg, quizId) {
@@ -1019,14 +1223,16 @@ function quizInfo_(reg, quizId) {
   const can = reg.status === "confirmed";
   return {
     serverNow: Date.now(),
-    quiz: quiz,
+    quiz: studentQuizView_(quiz, mine && mine.a),
     myState: attemptState_(mine && mine.a),
+    resetPass: resetPass_(reg.id, quiz.id),
     canParticipate: can,
     blockMessage: can ? "" : reg.status === "rejected" ? "আপনার নিবন্ধন রিজেক্ট করা হয়েছে, তাই অংশ নেওয়া যাবে না।" : "আপনার নিবন্ধন এখনো কনফার্ম হয়নি, তাই অংশ নেওয়া যাবে না।",
   };
 }
 
-function startQuiz_(reg, quizId) {
+function startQuiz_(reg, quizId, meta) {
+  meta = meta || {};
   if (reg.status !== "confirmed") return { error: "আপনার নিবন্ধন কনফার্ম না হওয়ায় অংশ নেওয়া যাবে না।", code: "NOT_CONFIRMED" };
   const quiz = quizById_(quizId);
   if (!quiz || quiz.status !== "published") return { error: "কুইজটি পাওয়া যায়নি।", code: "NOT_FOUND" };
@@ -1051,15 +1257,20 @@ function startQuiz_(reg, quizId) {
     a.resumes = (+a.resumes || 0) + 1;
     const events = pj_(a.eventsJson, []);
     events.push({ t: now, type: "resume", detail: "" });
+    const newFp = cleanFp_(meta.fp);
+    if (newFp && a.fp && String(a.fp) !== newFp) events.push({ t: now, type: "devchg", detail: "ডিভাইস বদল" });
+    if (newFp) a.fp = newFp;
+    if (cleanIp_(meta.ip)) a.ip = cleanIp_(meta.ip);
     a.eventsJson = JSON.stringify(events.slice(-120));
     a.lastSeenMs = now;
     saveAttempt_(ctx);
   } else {
-    if (now > startMs + quiz.entryWindowMin * 60000) return { error: "এই কুইজে প্রবেশের সময়সীমা শেষ হয়ে গেছে।", code: "CLOSED" };
+    if (now > startMs + quiz.entryWindowMin * 60000 && !resetPass_(reg.id, quiz.id)) return { error: "এই কুইজে প্রবেশের সময়সীমা শেষ হয়ে গেছে।", code: "CLOSED" };
 
     const pool = Object.keys(qmap).map(function (k) { return qmap[k]; }).filter(function (q) { return q.active && q.options.length >= 2; });
     if (!pool.length) return { error: "কুইজের প্রশ্ন প্রস্তুত নেই, আয়োজকদের জানান।", code: "NO_QUESTIONS" };
     const order = buildOrder_(pool, quiz.questionCount);
+    ensureHeaders_(getSheet_("Attempts"), ATTEMPT_HEADERS);
 
     const lock = LockService.getScriptLock();
     lock.waitLock(20000);
@@ -1069,7 +1280,8 @@ function startQuiz_(reg, quizId) {
         const startedAt = Date.now();
         const a = {
           id: uuid_(), quizId: quizId, registrationId: reg.id, name: reg.name, className: reg.className, institution: reg.institution,
-          phone: reg.phone, status: "in_progress", startedAtMs: startedAt, submittedAtMs: "", deadlineMs: startedAt + quiz.durationMin * 60000,
+          phone: reg.phone, status: "in_progress", startedAtMs: startedAt, submittedAtMs: "", deadlineMs: startedAt + (quiz.perQuestionSec > 0 ? order.length * quiz.perQuestionSec * 1000 : quiz.durationMin * 60000),
+          fp: cleanFp_(meta.fp), ip: cleanIp_(meta.ip), qStartMs: startedAt, teleJson: "{}",
           orderJson: JSON.stringify(order), answersJson: "{}", answered: 0, tab: 0, shot: 0, fsexit: 0, devtools: 0, copy: 0, rightclick: 0,
           resumes: 0, deviceToken: uuid_(), lastSeenMs: startedAt, currentIndex: 0, eventsJson: "[]", createdAt: new Date().toISOString(),
         };
@@ -1087,6 +1299,7 @@ function startQuiz_(reg, quizId) {
     attemptId: a.id, deviceToken: a.deviceToken, endsAtMs: +a.deadlineMs, serverNow: Date.now(), title: quiz.title,
     questions: buildQuestionsForClient_(order, qmap), answers: answersForClient_(a), currentIndex: +a.currentIndex || 0,
     maxTabSwitches: quiz.maxTabSwitches, syncSeconds: syncSeconds_(), tabSwitches: +a.tab || 0,
+    startedAtMs: +a.startedAtMs, perQuestionSec: quiz.perQuestionSec || 0, forceFs: quiz.forceFs !== false, qStartMs: +a.qStartMs || +a.startedAtMs,
     annNow: annMax_(annList_(quizId)), announcements: annList_(quizId).filter(function (x) { return x.t > Date.now() - 20 * 60000; }).slice(-3),
     student: { name: reg.name, phone: reg.phone },
   };
@@ -1386,20 +1599,22 @@ function sigImageData_(sig) {
 }
 
 function allSignatories_() {
-  return sheetObjects_(getSheet_("Signatories")).map(function (o) { return { id: o.id, name: String(o.name), designation: String(o.designation || ""), fileId: String(o.fileId || ""), _row: o._row }; });
+  return sheetObjects_(getSheet_("Signatories")).map(function (o) { return { id: o.id, name: String(o.name), designation: String(o.designation || ""), nameEn: String(o.nameEn || ""), designationEn: String(o.designationEn || ""), fileId: String(o.fileId || ""), _row: o._row }; });
 }
 
 function listSignatories_() {
-  return allSignatories_().map(function (s) { return { id: s.id, name: s.name, designation: s.designation, imageData: sigImageData_(s) }; });
+  return allSignatories_().map(function (s) { return { id: s.id, name: s.name, designation: s.designation, nameEn: s.nameEn, designationEn: s.designationEn, imageData: sigImageData_(s) }; });
 }
 
 function saveSignatory_(b) {
   const name = safeText_(b.name, 60);
   const designation = safeText_(b.designation, 80);
+  const nameEn = safeText_(b.nameEn, 60);
+  const designationEn = safeText_(b.designationEn, 80);
   if (name.length < 2) return { error: "স্বাক্ষরকারীর নাম দিন" };
   if (designation.length < 2) return { error: "পদবি/পরিচয় দিন (যেমনঃ সভাপতি, অগ্রদূত)" };
   const sh = getSheet_("Signatories");
-  ensureHeaders_(sh, ["id", "name", "designation", "fileId", "createdAt"]);
+  ensureHeaders_(sh, ["id", "name", "designation", "fileId", "createdAt", "nameEn", "designationEn"]);
   const hasImg = !!b.imageData;
   if (hasImg && (!/^data:image\/png;base64,[A-Za-z0-9+\/=]+$/.test(String(b.imageData)) || String(b.imageData).length > 260000)) return { error: "স্বাক্ষরের ছবি PNG হতে হবে এবং ১৮০ KB-এর ছোট হতে হবে" };
   const row = b.id ? findRow_(sh, b.id) : -1;
@@ -1419,7 +1634,7 @@ function saveSignatory_(b) {
     if (old && old.fileId) { try { DriveApp.getFileById(String(old.fileId)).setTrashed(true); } catch (e) { /* ignore */ } }
     fileId = file.getId();
   }
-  const obj = { id: old ? old.id : uuid_(), name: name, designation: designation, fileId: fileId, createdAt: old ? old.createdAt : new Date().toISOString() };
+  const obj = { id: old ? old.id : uuid_(), name: name, designation: designation, nameEn: nameEn, designationEn: designationEn, fileId: fileId, createdAt: old ? old.createdAt : new Date().toISOString() };
   if (row > 0) writeRow_(sh, row, headers_(sh), obj);
   else appendByHeaders_(sh, obj);
   return { id: obj.id };
@@ -1462,6 +1677,7 @@ function saveCertConfig_(b) {
   set("certWinners", winners);
   set("certSigners", JSON.stringify(ids));
   set("certAuto", b.certAuto ? "TRUE" : "FALSE");
+  set("certLang", b.certLang === "en" ? "en" : "bn");
   cacheDrop_(["win_" + b.quizId]);
   return "";
 }
@@ -1476,8 +1692,7 @@ function winnersMap_(quiz, fresh) {
     if (c && c.n === n) return c.m;
   }
   const data = allAttempts_(quiz.id);
-  const done = data.list.filter(function (a) { return DONE_STATUSES.indexOf(a.status) >= 0; })
-    .sort(function (x, y) { return (+y.score || 0) - (+x.score || 0) || (+x.timeMs || 0) - (+y.timeMs || 0) || (+x.startedAtMs || 0) - (+y.startedAtMs || 0); });
+  const done = data.list.filter(isDone_).sort(rankCmp_);
   const m = {};
   done.slice(0, n).forEach(function (a, i) { m[a.id] = i + 1; });
   cachePut_(key, { n: n, m: m }, 120);
@@ -1485,22 +1700,23 @@ function winnersMap_(quiz, fresh) {
 }
 
 /** অ্যাডমিনের বদলানো সনদের লেখা (শুধু যেগুলো বদলানো হয়েছে; বাকিগুলো ডিফল্ট) */
-function getCertText_() {
-  const raw = pj_(getSettings_().certText, {});
+function getCertText_(lang) {
+  const raw = pj_(getSettings_()[lang === "en" ? "certTextEn" : "certText"], {});
   const out = {};
   CERT_TEXT_KEYS.forEach(function (k) { if (typeof raw[k] === "string" && raw[k].trim()) out[k] = raw[k]; });
   return out;
 }
 
-function saveCertText_(texts) {
+function saveCertText_(texts, lang) {
   const out = {};
   CERT_TEXT_KEYS.forEach(function (k) {
     const v = String((texts || {})[k] === undefined ? "" : texts[k]).replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 400);
     if (v) out[k] = v;
   });
   const sh = getSheet_("Settings");
-  const row = findRow_(sh, "certText", 1);
-  putSetting_(sh, row > 0 ? row : 0, "certText", JSON.stringify(out));
+  const key = lang === "en" ? "certTextEn" : "certText";
+  const row = findRow_(sh, key, 1);
+  putSetting_(sh, row > 0 ? row : 0, key, JSON.stringify(out));
   cacheDrop_(["settings_v1"]);
   return out;
 }
@@ -1517,26 +1733,47 @@ function nameEnMap_() {
   return m;
 }
 
+/** নিবন্ধনের আইডি → { nameEn, institutionEn } (ইংরেজি সনদের জন্য) */
+function regExtraMap_() {
+  const m = {};
+  sheetObjects_(getSheet_("Registrations")).forEach(function (r) { m[r.id] = { nameEn: String(r.nameEn || ""), institutionEn: String(r.institutionEn || "") }; });
+  return m;
+}
+
 function certPayload_(quiz, attempts, kind, winMap) {
-  const enMap = nameEnMap_();
+  const enMap = regExtraMap_();
+  const lang = quiz.certLang === "en" ? "en" : "bn";
   const sigs = allSignatories_();
   const signers = quiz.certSigners
     .map(function (id) { return sigs.filter(function (s) { return s.id === id; })[0]; })
     .filter(Boolean)
-    .map(function (s) { return { name: s.name, designation: s.designation, imageData: sigImageData_(s) }; });
+    .map(function (s) { return { name: s.name, designation: s.designation, nameEn: s.nameEn, designationEn: s.designationEn, imageData: sigImageData_(s) }; });
   return {
     kind: kind,
-    quiz: { id: quiz.id, title: quiz.title, startAt: quiz.startAt },
+    lang: lang,
+    quiz: { id: quiz.id, title: quiz.title, titleEn: quiz.titleEn || "", startAt: quiz.startAt },
     siteUrl: String(getSettings_().siteUrl || ""),
-    texts: getCertText_(),
+    texts: getCertText_(lang),
     signers: signers,
     items: attempts.map(function (a) {
-      return { id: a.id, name: String(a.name), nameEn: enMap[a.registrationId] || "", className: String(a.className), institution: String(a.institution), rank: winMap[a.id] || 0, serial: certSerial_(a.id) };
+      const ex = enMap[a.registrationId] || {};
+      return { id: a.id, name: String(a.name), nameEn: ex.nameEn || "", institutionEn: ex.institutionEn || "", className: String(a.className), institution: String(a.institution), rank: winMap[a.id] || 0, serial: certSerial_(a.id) };
     }),
   };
 }
 
-function isDone_(a) { return DONE_STATUSES.indexOf(a.status) >= 0; }
+/** মূল ফলাফল-তালিকায় গণ্য কি না: স্বাভাবিক জমা হলে হ্যাঁ; অটো-জমা বা বাতিল হলে ভাইভা সম্পন্ন (নম্বর দেওয়া) হলে তবেই */
+function isDone_(a) {
+  const v = String(a.vivaStatus || "");
+  if (v === "done") return true;
+  if (DONE_STATUSES.indexOf(a.status) < 0) return false;
+  return v !== "pending" && v !== "absent"; // ভাইভার অপেক্ষায় বা অনুপস্থিত — তালিকায় নেই
+}
+
+/** র‍্যাংকের ক্রম: বেশি নম্বর → (সমান হলে) ভাইভার নম্বরধারী পেছনে → কম সময় → আগে শুরু */
+function rankCmp_(x, y) {
+  return (+y.score || 0) - (+x.score || 0) || (String(x.vivaStatus) === "done" ? 1 : 0) - (String(y.vivaStatus) === "done" ? 1 : 0) || (+x.timeMs || 0) - (+y.timeMs || 0) || (+x.startedAtMs || 0) - (+y.startedAtMs || 0);
+}
 
 /** শিক্ষার্থী নিজের সনদ চায় */
 function studentCertificate_(reg, quizId, kind) {
@@ -1673,7 +1910,7 @@ function certAutoTick_() {
 
 function resultOf_(a, quiz) {
   const total = pj_(a.orderJson, []).length * quiz.marksPerQuestion;
-  return { score: +a.score || 0, total: Math.round(total * 100) / 100, correct: +a.correct || 0, wrong: +a.wrong || 0, unanswered: +a.unanswered || 0 };
+  return { score: +a.score || 0, total: Math.round(total * 100) / 100, correct: +a.correct || 0, wrong: +a.wrong || 0, unanswered: +a.unanswered || 0, penalty: +a.penalty || 0, viva: String(a.vivaStatus || "") === "done" };
 }
 
 function resultMail_(x, quiz) {
@@ -1682,9 +1919,10 @@ function resultMail_(x, quiz) {
     html: mailLayout_("ফলাফল প্রকাশিত হয়েছে 📊", [
       "প্রিয় " + escHtml_(x.name) + ", ‘" + escHtml_(quiz.title) + "’ কুইজের ফলাফল প্রকাশ করা হয়েছে।",
       '<span style="display:block;text-align:center;font-size:30px;font-weight:bold;color:#151a4f;background:#fcf7ec;border:2px dashed #f4b52e;padding:12px;border-radius:8px">আপনার প্রাপ্ত নম্বর: ' + bnDigits_(x.score) + " / " + bnDigits_(x.total) + "</span>",
-      "সঠিক " + bnDigits_(x.correct) + "টি · ভুল " + bnDigits_(x.wrong) + "টি · উত্তর না দেওয়া " + bnDigits_(x.unanswered) + "টি" + (quiz.negative ? " (নেগেটিভ মার্কিং প্রযোজ্য)" : ""),
+      x.viva ? "ভাইভা পরীক্ষার ভিত্তিতে আপনার নম্বর নির্ধারিত হয়েছে।" : "সঠিক " + bnDigits_(x.correct) + "টি · ভুল " + bnDigits_(x.wrong) + "টি · উত্তর না দেওয়া " + bnDigits_(x.unanswered) + "টি" + (quiz.negative ? " (নেগেটিভ মার্কিং প্রযোজ্য)" : ""),
+      x.penalty > 0 ? "এই নম্বরে আয়োজকদের প্রশাসনিক নম্বর-কর্তন " + bnDigits_(x.penalty) + " অন্তর্ভুক্ত আছে।" : "",
       "লগইন করে প্রোফাইলের ‘আমার ফলাফল’ অংশেও দেখতে পারবেন। ফলাফলে অন্য কারও নম্বর দেখানো হয় না।",
-    ], true),
+    ].filter(Boolean), true),
   };
 }
 
@@ -1884,7 +2122,7 @@ function attemptDetail_(attemptId) {
   };
 }
 
-const STATUS_BN = { in_progress: "পরীক্ষা দিচ্ছে", submitted: "জমা দিয়েছে", auto_submitted: "স্বয়ংক্রিয় জমা (নিয়ম ভঙ্গ)", timeout: "সময় শেষে জমা", cancelled: "বাতিল" };
+const STATUS_BN = { in_progress: "পরীক্ষা দিচ্ছে", submitted: "জমা দিয়েছে", auto_submitted: "স্বয়ংক্রিয় জমা (নিয়ম ভঙ্গ)", timeout: "সময় শেষে জমা", cancelled: "বাতিল", reset: "রিসেট" };
 
 function quizResults_(quizId) {
   const quiz = quizById_(quizId);
@@ -1894,22 +2132,962 @@ function quizResults_(quizId) {
   const data = allAttempts_(quizId);
   const rows = data.list.map(function (a) {
     let c = +a.correct || 0, w = +a.wrong || 0, u = +a.unanswered || 0, sc = +a.score || 0;
-    if (DONE_STATUSES.indexOf(a.status) < 0) {
+    if (DONE_STATUSES.indexOf(a.status) < 0 && String(a.vivaStatus) !== "done") {
       const s = scoreAttempt_(a, quiz, qmap);
       c = s.correct; w = s.wrong; u = s.unanswered; sc = s.score;
     }
-    const finished = DONE_STATUSES.indexOf(a.status) >= 0;
+    const finished = DONE_STATUSES.indexOf(a.status) >= 0 || isDone_(a);
     return {
       id: a.id, name: a.name, className: a.className, institution: a.institution, phone: normPhone_(a.phone),
+      viva: String(a.vivaStatus || ""), vivaScore: a.vivaScore === "" || a.vivaScore === undefined ? null : +a.vivaScore,
       correct: c, wrong: w, unanswered: u, score: sc, timeMs: finished ? +a.timeMs || 0 : null,
       status: a.status, statusLabel: STATUS_BN[a.status] || a.status, flags: flagged_(a), startedAt: +a.startedAtMs || 0, rank: 0,
+      penalty: +a.penalty || 0, penaltyNote: String(a.penaltyNote || ""), rawScore: a.rawScore === "" || a.rawScore === undefined ? null : +a.rawScore, reviewStatus: String(a.reviewStatus || ""),
     };
   });
-  const ranked = rows.filter(function (r) { return DONE_STATUSES.indexOf(r.status) >= 0; })
-    .sort(function (x, y) { return y.score - x.score || x.timeMs - y.timeMs || x.startedAt - y.startedAt; });
+  const doneIds = {};
+  data.list.forEach(function (a) { if (isDone_(a)) doneIds[a.id] = 1; });
+  const ranked = rows.filter(function (r) { return doneIds[r.id]; })
+    .sort(function (x, y) { return y.score - x.score || (x.viva === "done" ? 1 : 0) - (y.viva === "done" ? 1 : 0) || x.timeMs - y.timeMs || x.startedAt - y.startedAt; });
   ranked.forEach(function (r, i) { r.rank = i + 1; });
   const rest = rows.filter(function (r) { return !r.rank; }).sort(function (x, y) { return y.startedAt - x.startedAt; });
   return { quiz: quiz, rows: ranked.concat(rest) };
+}
+
+
+/* =====================================================================
+ * সন্দেহ-স্কোর (ঝুঁকি %), নম্বর-কর্তন ও রিভিউ
+ *
+ * সৎ কথা: এটা কোনো প্রমাণ নয় — আচরণের ধরন মিলিয়ে "রিভিউ করুন" সংকেত। ধীর ইন্টারনেট, মেধাবী শিক্ষার্থী বা
+ * ফোনে না-ছোঁয়া পড়ার অভ্যাসে ভুল সংকেত (ফলস পজিটিভ) আসতে পারে। তাই কিছুই নিজে নিজে বাতিল হয় না — সিদ্ধান্ত অ্যাডমিনের।
+ * ===================================================================== */
+
+const RISK_WEIGHTS = { rhythm: 18, idle: 22, fit: 22, match: 13, focus: 15, device: 10 };
+const RISK_HIGH = 55;
+const RISK_MID = 30;
+
+function clamp01_(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
+function meanOf_(arr) { return arr.length ? arr.reduce(function (s, x) { return s + x; }, 0) / arr.length : 0; }
+function sdOf_(arr, m) {
+  if (arr.length < 2) return 0;
+  return Math.sqrt(arr.reduce(function (s, x) { return s + (x - m) * (x - m); }, 0) / (arr.length - 1));
+}
+function medianOf_(arr) {
+  if (!arr.length) return 0;
+  const s = arr.slice().sort(function (x, y) { return x - y; });
+  const h = Math.floor(s.length / 2);
+  return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2;
+}
+function round1_(x) { return Math.round(x * 10) / 10; }
+
+/** প্রশ্ন পড়তে কত সেকেন্ড লাগার কথা (প্রতি সেকেন্ডে ~২০ অক্ষর — দ্রুত পাঠক ধরে) */
+function readSec_(q) {
+  if (!q) return 3;
+  const chars = String(q.text || "").length + (q.options || []).reduce(function (s, o) { return s + String(o).length; }, 0);
+  return Math.max(2, chars / 20);
+}
+
+/** একটা চেষ্টার প্রশ্নভিত্তিক সময়: উত্তর দেওয়া প্রশ্নগুলোর [{qid, pos, dur, idle, n, read, coarse}] */
+function attemptTiming_(a, order, answers, tele, qmap) {
+  const rows = [];
+  const answered = order.map(function (it, pos) { return { it: it, pos: pos, ans: answers[it.q], tl: tele[it.q] }; }).filter(function (x) { return x.ans; });
+  const haveTele = answered.filter(function (x) { return x.tl && x.tl[0] !== null && x.tl[2] !== null; }).length >= Math.min(answered.length, 1) && answered.some(function (x) { return x.tl && x.tl[2] !== null; });
+  if (haveTele) {
+    answered.forEach(function (x) {
+      const tl = x.tl;
+      if (!tl || tl[0] === null || tl[2] === null) return;
+      const dur = (tl[2] - tl[0]) / 1000;
+      if (!(dur >= 0)) return;
+      const first = tl[1] !== null ? tl[1] : tl[2];
+      rows.push({ qid: x.it.q, pos: x.pos, dur: dur, idle: Math.max(0, (first - tl[0]) / 1000), n: tl[3] || 0, read: readSec_(qmap[x.it.q]), coarse: false });
+    });
+    return { rows: rows, hasTele: true };
+  }
+  // টেলিমেট্রি নেই — সার্ভার-গ্রহণের সময়ের ফাঁক থেকে মোটামুটি হিসাব (৫ সেকেন্ডের ধাপে, তাই অনুমান মাত্র)
+  const seq = answered.slice().sort(function (x, y) { return x.ans.t - y.ans.t; });
+  let prev = +a.startedAtMs;
+  seq.forEach(function (x) {
+    rows.push({ qid: x.it.q, pos: x.pos, dur: Math.max(0, (x.ans.t - prev) / 1000), idle: null, n: null, read: readSec_(qmap[x.it.q]), coarse: true });
+    prev = x.ans.t;
+  });
+  return { rows: rows, hasTele: false };
+}
+
+/** কুইজের সব জমা-হওয়া চেষ্টা বিশ্লেষণ করে প্রত্যেকের ঝুঁকি % বের করে */
+function analyzeQuiz_(quizId) {
+  const quiz = quizById_(quizId);
+  if (!quiz) return { error: "কুইজ পাওয়া যায়নি" };
+  finalizeExpired_(quizId);
+  const qmap = questionMap_();
+  const all = allAttempts_(quizId).list.filter(function (a) { return DONE_STATUSES.indexOf(a.status) >= 0; });
+  const perQMode = quiz.perQuestionSec > 0;
+
+  // ---- প্রতিটি চেষ্টার কাঁচা তথ্য ----
+  const items = all.map(function (a) {
+    const order = pj_(a.orderJson, []);
+    const answers = pj_(a.answersJson, {});
+    const tele = pj_(a.teleJson, {});
+    const events = pj_(a.eventsJson, []);
+    const timing = attemptTiming_(a, order, answers, tele, qmap);
+    return { a: a, order: order, answers: answers, tele: tele, events: events, timing: timing };
+  });
+
+  // ---- প্রশ্নের কঠিনতা: কত শতাংশ ঠিক করেছে ----
+  const qStat = {};
+  items.forEach(function (it) {
+    it.order.forEach(function (o) {
+      const q = qmap[o.q];
+      if (!q) return;
+      const s = qStat[o.q] || (qStat[o.q] = { n: 0, ok: 0 });
+      s.n++;
+      if (it.answers[o.q] && it.answers[o.q].o === q.correct) s.ok++;
+    });
+  });
+  const diff = function (qid) { const s = qStat[qid]; return s && s.n >= 5 ? s.ok / s.n : null; };
+
+  // ---- ১) ছন্দ ও ২) নিষ্ক্রিয়তা: প্রত্যেকের নিজস্ব মান ----
+  items.forEach(function (it) {
+    const rows = it.timing.rows;
+    const durs = rows.map(function (r) { return r.dur; }).filter(function (d) { return d > 0.3; });
+    it.dur = { n: durs.length, avg: meanOf_(durs), cv: null, fastFrac: null };
+    if (durs.length >= 8) {
+      it.dur.cv = sdOf_(durs, it.dur.avg) / Math.max(0.5, it.dur.avg);
+      it.dur.fastFrac = rows.filter(function (r) { return r.dur < Math.max(1.5, r.read * 0.35); }).length / rows.length;
+    }
+    it.idleN = null;
+    const withIdle = rows.filter(function (r) { return r.idle !== null; });
+    if (it.timing.hasTele && withIdle.length >= 8) {
+      const idleCount = withIdle.filter(function (r) { return r.dur >= 8 && r.idle >= Math.max(6, r.dur * 0.5) && r.n <= 3; }).length;
+      it.idleN = { count: idleCount, total: withIdle.length, frac: idleCount / withIdle.length };
+    }
+  });
+  const medCv = medianOf_(items.filter(function (it) { return it.dur.cv !== null; }).map(function (it) { return it.dur.cv; }));
+  const medIdle = medianOf_(items.filter(function (it) { return it.idleN; }).map(function (it) { return it.idleN.frac; }));
+
+  // ---- ৩) কঠিন-সহজ অসঙ্গতি (Guttman error ratio) ----
+  const ratios = [];
+  items.forEach(function (it) {
+    const list = [];
+    it.order.forEach(function (o) {
+      const p = diff(o.q);
+      const q = qmap[o.q];
+      if (p === null || !q) return;
+      list.push({ p: p, y: it.answers[o.q] && it.answers[o.q].o === q.correct ? 1 : 0 });
+    });
+    it.fit = null;
+    if (list.length < 8) return;
+    const s = list.reduce(function (x, e) { return x + e.y; }, 0);
+    if (s < 2 || list.length - s < 2) return;
+    list.sort(function (x, y) { return y.p - x.p; }); // সহজ থেকে কঠিন
+    let zeros = 0, ge = 0, hardOk = 0, easyWrong = 0;
+    list.forEach(function (e) {
+      if (e.y === 0) { zeros++; if (e.p > 0.7) easyWrong++; }
+      else { ge += zeros; if (e.p < 0.35) hardOk++; }
+    });
+    it.fit = { ratio: ge / (s * (list.length - s)), hardOk: hardOk, easyWrong: easyWrong };
+    ratios.push(it.fit.ratio);
+  });
+  const fitMean = meanOf_(ratios);
+  const fitSd = sdOf_(ratios, fitMean);
+
+  // ---- ৪) একই ভুল উত্তর + কাছাকাছি সময়ে জমা ----
+  const wrongDist = {}; // প্রশ্ন → { ভুল-অপশন: কতজন বেছেছে }
+  items.forEach(function (it) {
+    it.order.forEach(function (o) {
+      const q = qmap[o.q];
+      const ans = it.answers[o.q];
+      if (!q || !ans || ans.o === q.correct) return;
+      const d = wrongDist[o.q] || (wrongDist[o.q] = {});
+      d[ans.o] = (d[ans.o] || 0) + 1;
+    });
+  });
+  const chanceSame = function (qid) { // দুজন স্বাধীনভাবে ভুল করলে একই ভুল অপশন বাছার সম্ভাবনা
+    const d = wrongDist[qid] || {};
+    const ks = Object.keys(d);
+    const w = ks.reduce(function (s, k) { return s + d[k]; }, 0);
+    return w ? ks.reduce(function (s, k) { return s + (d[k] / w) * (d[k] / w); }, 0) : 0.34;
+  };
+  const groups = {};
+  items.forEach(function (it, i) {
+    it.order.forEach(function (o) {
+      const q = qmap[o.q];
+      const ans = it.answers[o.q];
+      if (!q || !ans || ans.o === q.correct) return;
+      const key = o.q + "|" + ans.o;
+      (groups[key] || (groups[key] = [])).push(i);
+    });
+  });
+  const pairCount = {};
+  Object.keys(groups).forEach(function (k) {
+    const g = groups[k];
+    if (g.length < 2 || g.length > 60) return; // জনপ্রিয় ভুল অপশন (অনেকেই বেছেছে) — আলাদা করে সন্দেহ নয়
+    for (let x = 0; x < g.length; x++) for (let y = x + 1; y < g.length; y++) {
+      const pk = Math.min(g[x], g[y]) + "_" + Math.max(g[x], g[y]);
+      pairCount[pk] = (pairCount[pk] || 0) + 1;
+    }
+  });
+  const pairs = [];
+  items.forEach(function (it) { it.match = null; });
+  Object.keys(pairCount).forEach(function (pk) {
+    if (pairCount[pk] < 3) return;
+    const ij = pk.split("_");
+    const x = items[+ij[0]], y = items[+ij[1]];
+    let common = 0, bothWrong = 0, expSame = 0, varSame = 0;
+    const inY = {};
+    y.order.forEach(function (z) { inY[z.q] = 1; });
+    x.order.forEach(function (o) {
+      if (!inY[o.q]) return;
+      common++;
+      const q = qmap[o.q];
+      if (q && x.answers[o.q] && y.answers[o.q] && x.answers[o.q].o !== q.correct && y.answers[o.q].o !== q.correct) {
+        bothWrong++;
+        const c = chanceSame(o.q);
+        expSame += c;
+        varSame += c * (1 - c);
+      }
+    });
+    const idw = pairCount[pk];
+    const z = varSame > 0 ? (idw - expSame) / Math.sqrt(varSame) : 0; // কাকতালের তুলনায় কতটা অস্বাভাবিক
+    const timeDiff = Math.abs((+x.a.submittedAtMs || 0) - (+y.a.submittedAtMs || 0)) / 1000;
+    let strength = idw >= 4 ? clamp01_((z - 2) / 3) : 0;
+    if (timeDiff <= 15 && strength > 0) strength = Math.min(1, strength + 0.25);
+    if (strength <= 0) return;
+    const rec = { a: x, b: y, idw: idw, bothWrong: bothWrong, common: common, timeDiff: Math.round(timeDiff), strength: strength };
+    pairs.push(rec);
+    [[x, y], [y, x]].forEach(function (pr) {
+      if (!pr[0].match || pr[0].match.strength < strength) pr[0].match = { strength: strength, partner: String(pr[1].a.name), idw: idw, timeDiff: Math.round(timeDiff) };
+    });
+  });
+  pairs.sort(function (p, q) { return q.strength - p.strength; });
+
+  // ---- ৬) একই ডিভাইস/নেটওয়ার্ক ----
+  const byFp = {}, byIp = {};
+  items.forEach(function (it) {
+    const rid = String(it.a.registrationId);
+    if (it.a.fp) { const g = byFp[it.a.fp] || (byFp[it.a.fp] = {}); g[rid] = String(it.a.name); }
+    if (it.a.ip) { const g = byIp[it.a.ip] || (byIp[it.a.ip] = {}); g[rid] = String(it.a.name); }
+  });
+  const deviceGroups = Object.keys(byFp).filter(function (k) { return Object.keys(byFp[k]).length >= 2; }).map(function (k) { return { names: Object.keys(byFp[k]).map(function (r) { return byFp[k][r]; }) }; });
+  const ipGroups = Object.keys(byIp).filter(function (k) { return Object.keys(byIp[k]).length >= 4; }).map(function (k) { return { count: Object.keys(byIp[k]).length, names: Object.keys(byIp[k]).slice(0, 8).map(function (r) { return byIp[k][r]; }) }; });
+
+  // ---- র‍্যাংক (বর্তমান নম্বর ও সময় অনুযায়ী) ----
+  const ranked = items.slice().sort(function (x, y) { return (+y.a.score || 0) - (+x.a.score || 0) || (+x.a.timeMs || 0) - (+y.a.timeMs || 0) || (+x.a.startedAtMs || 0) - (+y.a.startedAtMs || 0); });
+  const rankOf = {};
+  ranked.forEach(function (it, i) { rankOf[it.a.id] = i + 1; });
+
+  // ---- চূড়ান্ত স্কোর ----
+  const rows = items.map(function (it) {
+    const a = it.a;
+    const S = { rhythm: null, idle: null, fit: null, match: null, focus: null, device: null };
+    const why = [];
+
+    if (it.dur.cv !== null) {
+      const cvAbs = clamp01_((0.30 - it.dur.cv) / 0.20);
+      const cvRel = medCv > 0 ? clamp01_((medCv - it.dur.cv) / (0.5 * medCv)) : 0;
+      let cvScore = Math.min(cvAbs, cvRel);
+      if (perQMode) cvScore *= 0.5; // প্রশ্ন-ভিত্তিক সময়ে সবারই সময় কাছাকাছি হয়
+      const fastScore = clamp01_((it.dur.fastFrac - 0.15) / 0.5);
+      S.rhythm = Math.max(cvScore, fastScore);
+      if (cvScore >= 0.4) why.push("সব প্রশ্নে প্রায় সমান সময় নিয়েছে (সময়ের বিচ্যুতি মাত্র " + Math.round(it.dur.cv * 100) + "%)");
+      if (fastScore >= 0.4) why.push(Math.round(it.dur.fastFrac * 100) + "% প্রশ্নে পড়ার সময়ের চেয়েও দ্রুত উত্তর দিয়েছে");
+    }
+    if (it.idleN) {
+      const abs = clamp01_((it.idleN.frac - 0.25) / 0.5);
+      const rel = clamp01_((it.idleN.frac - medIdle) / 0.3);
+      S.idle = Math.min(abs, rel);
+      if (S.idle >= 0.4) why.push(it.idleN.count + "/" + it.idleN.total + "টি প্রশ্নে অনেকক্ষণ কোনো নড়াচড়া ছাড়া হঠাৎ উত্তর");
+    }
+    if (it.fit && ratios.length >= 10 && fitSd > 0.02) {
+      const z = (it.fit.ratio - fitMean) / fitSd;
+      S.fit = Math.min(clamp01_((z - 2) / 1.5), clamp01_((it.fit.ratio - 0.25) / 0.25));
+      if (S.fit >= 0.4) why.push("কঠিন " + it.fit.hardOk + "টি ঠিক, অথচ সহজ " + it.fit.easyWrong + "টি ভুল — উত্তরের ধরন অস্বাভাবিক");
+    }
+    S.match = it.match ? it.match.strength : (pairs.length || items.length >= 10 ? 0 : null);
+    if (it.match && it.match.strength >= 0.4) why.push("‘" + it.match.partner + "’-এর সাথে " + it.match.idw + "টি একই ভুল উত্তর" + (it.match.timeDiff <= 15 ? " ও কাছাকাছি সময়ে (" + it.match.timeDiff + " সে.) জমা" : ""));
+
+    const ev = it.events;
+    const cnt = function (ty) { return ev.filter(function (e) { return e.type === ty; }).length; };
+    let fsOutSec = 0;
+    ev.forEach(function (e) { if (e.type === "fsback") fsOutSec += parseInt(e.detail, 10) || 0; });
+    const raw = (+a.tab || 0) * 0.3 + (+a.shot || 0) * 0.5 + (+a.fsexit || 0) * 0.15 + (+a.devtools || 0) * 0.5 + (+a.copy || 0) * 0.1 +
+      (+a.rightclick || 0) * 0.05 + (+a.resumes || 0) * 0.15 + cnt("late") * 0.3 + cnt("devchg") * 0.5 + Math.min(1, fsOutSec / 120) * 0.5;
+    S.focus = clamp01_(raw / 1.5);
+    if (S.focus >= 0.3) {
+      const parts = [];
+      if (+a.tab) parts.push("ট্যাব-বদল " + a.tab);
+      if (+a.fsexit) parts.push("ফুলস্ক্রিন ছেড়েছে " + a.fsexit + " বার" + (fsOutSec ? " (মোট " + fsOutSec + " সে.)" : ""));
+      if (+a.shot) parts.push("স্ক্রিনশট-চেষ্টা " + a.shot);
+      if (+a.devtools) parts.push("ডেভটুল " + a.devtools);
+      if (+a.resumes) parts.push("পুনঃপ্রবেশ " + a.resumes);
+      if (cnt("late")) parts.push("সময়ের পরে আসা উত্তর " + cnt("late"));
+      if (cnt("devchg")) parts.push("পরীক্ষার মাঝে ডিভাইস বদল");
+      why.push("নিয়ম-সংক্রান্ত ঘটনা: " + parts.join(", "));
+    }
+
+    S.device = (a.fp || a.ip) ? 0 : null;
+    if (a.fp && byFp[a.fp] && Object.keys(byFp[a.fp]).length >= 2) {
+      const sameNet = a.ip && byIp[a.ip] && Object.keys(byIp[a.ip]).length >= 2;
+      S.device = sameNet || !a.ip ? 1 : 0.6;
+      why.push("একই ডিভাইস-পরিচিতি থেকে আরও " + (Object.keys(byFp[a.fp]).length - 1) + " জন পরীক্ষা দিয়েছে" + (sameNet ? " (একই নেটওয়ার্কেও)" : " — একই মডেলের ফোনেও মিলতে পারে"));
+    }
+    else if (a.ip && byIp[a.ip] && Object.keys(byIp[a.ip]).length >= 4) { S.device = 0.3; why.push("একই নেটওয়ার্ক (আইপি) থেকে " + Object.keys(byIp[a.ip]).length + " জন — স্কুল/বাসার ওয়াইফাই হলে স্বাভাবিক"); }
+
+    let num = 0, den = 0;
+    Object.keys(RISK_WEIGHTS).forEach(function (k) {
+      if (S[k] === null) return;
+      num += RISK_WEIGHTS[k] * S[k];
+      den += RISK_WEIGHTS[k];
+    });
+    const composite = Math.round(100 * num / Math.max(den, 60)); // কম সংকেতে বাড়াবাড়ি রুখতে হরের নিচের সীমা ৬০
+    // একটিমাত্র সংকেত খুব জোরালো হলে (যেমন একই ভুল উত্তর বারবার, বা একই ডিভাইস) ওজনে চাপা না পড়ে রিভিউ-তালিকায় ওঠে
+    let floor = 0;
+    if (S.match !== null && S.match >= 0.7) floor = Math.max(floor, RISK_HIGH);
+    else if (S.match !== null && S.match >= 0.4) floor = Math.max(floor, RISK_MID + 5);
+    if (S.device !== null && S.device >= 1) floor = Math.max(floor, RISK_MID + 5);
+    if (S.focus >= 0.8) floor = Math.max(floor, RISK_MID + 10);
+    const risk = Math.max(composite, floor);
+    if (risk > composite) why.push("একটি সংকেত খুবই জোরালো, তাই রিভিউ-তালিকায় তোলা হয়েছে");
+    return {
+      id: a.id, name: String(a.name), className: String(a.className), institution: String(a.institution), phone: normPhone_(a.phone),
+      status: a.status, score: +a.score || 0, rawScore: a.rawScore === "" || a.rawScore === undefined ? null : +a.rawScore,
+      penalty: +a.penalty || 0, penaltyNote: String(a.penaltyNote || ""), correct: +a.correct || 0, wrong: +a.wrong || 0, unanswered: +a.unanswered || 0,
+      timeMs: +a.timeMs || 0, rank: rankOf[a.id], risk: risk, level: risk >= RISK_HIGH ? "high" : risk >= RISK_MID ? "mid" : "low",
+      coverage: Math.round(den), hasTele: it.timing.hasTele,
+      signals: Object.keys(S).reduce(function (o, k) { o[k] = S[k] === null ? null : Math.round(S[k] * 100) / 100; return o; }, {}),
+      reasons: why, reviewStatus: String(a.reviewStatus || ""), reviewNote: String(a.reviewNote || ""),
+      avgSec: round1_(it.dur.avg), cv: it.dur.cv === null ? null : Math.round(it.dur.cv * 100) / 100,
+      counters: { tab: +a.tab || 0, shot: +a.shot || 0, fsexit: +a.fsexit || 0, devtools: +a.devtools || 0, copy: +a.copy || 0, resumes: +a.resumes || 0 },
+    };
+  });
+
+  return {
+    quiz: quiz, rows: rows,
+    alerts: {
+      devices: deviceGroups, ips: ipGroups,
+      pairs: pairs.slice(0, 20).map(function (p) { return { a: String(p.a.a.name), b: String(p.b.a.name), identicalWrong: p.idw, bothWrong: p.bothWrong, common: p.common, timeDiffSec: p.timeDiff, strength: Math.round(p.strength * 100) / 100 }; }),
+    },
+    meta: { total: rows.length, noTele: rows.filter(function (r) { return !r.hasTele; }).length, perQMode: perQMode, fitReady: ratios.length >= 10, medianCv: Math.round(medCv * 100) / 100 },
+  };
+}
+
+/** ফলাফল/সনদ প্রকাশের আগে বাকি কাজের তালিকা */
+function publishCheck_(quizId) {
+  const r = analyzeQuiz_(quizId);
+  if (r.error) return r;
+  const quiz = r.quiz;
+  const all = allAttempts_(quizId).list;
+  const rows = r.rows;
+  const topN = Math.max(3, Math.min(rows.length, +quiz.certWinners || 3));
+  const top = rows.slice().sort(function (x, y) { return x.rank - y.rank; }).slice(0, topN);
+  const slots = slotsOf_(quiz);
+  const pendingViva = all.filter(function (a) { return (a.status === "cancelled" || a.status === "auto_submitted") && String(a.vivaStatus) === "pending"; });
+  return {
+    inProgress: all.filter(function (a) { return a.status === "in_progress"; }).length,
+    highUnreviewed: rows.filter(function (x) { return x.level === "high" && x.reviewStatus !== "cleared"; }).length,
+    midUnreviewed: rows.filter(function (x) { return x.level === "mid" && x.reviewStatus === ""; }).length,
+    flagged: rows.filter(function (x) { return x.reviewStatus === "flagged"; }).length,
+    topN: topN,
+    winnersUncleared: top.filter(function (x) { return x.reviewStatus !== "cleared"; }).length,
+    winnersRisky: top.filter(function (x) { return x.level !== "low" && x.reviewStatus !== "cleared"; }).map(function (x) { return x.name; }),
+    vivaPending: pendingViva.length,
+    vivaNoSlot: slots.length ? pendingViva.filter(function (a) { return !slotFor_(quiz, a); }).length : 0,
+    total: rows.length,
+  };
+}
+
+
+/* =====================================================================
+ * ফিডব্যাক ফর্ম (অ্যাডমিন প্রশ্ন বানায়; শিক্ষার্থী MCQ + মতামত লেখে) ও প্রশ্ন-বিশ্লেষণ
+ * ===================================================================== */
+
+function feedbackSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName("Feedback");
+  if (!sh) sh = ss.insertSheet("Feedback");
+  ensureHeaders_(sh, FEEDBACK_HEADERS);
+  return sh;
+}
+
+/** মতামত দেওয়ার যোগ্য: পরীক্ষা দিয়ে শেষ করেছে (চলমান বা রিসেট নয়) */
+function feedbackEligible_(regId, quizId) {
+  return attemptsForReg_(regId).some(function (c) { return String(c.a.quizId) === String(quizId) && c.a.status !== "in_progress"; });
+}
+
+function publicFeedbackQs_(quiz) {
+  return quiz.feedbackQs.map(function (q) { return { id: q.id, type: q.type, text: q.text, options: q.options || [], required: !!q.required }; });
+}
+
+function feedbackForm_(reg, quizId) {
+  const quiz = quizById_(quizId);
+  if (!quiz) return { error: "কুইজ পাওয়া যায়নি" };
+  if (!quiz.feedbackOpen || !quiz.feedbackQs.length) return { error: "এই কুইজের মতামত-ফর্ম এখন চালু নেই" };
+  if (!feedbackEligible_(reg.id, quizId)) return { error: "পরীক্ষা শেষ করার পর মতামত দেওয়া যাবে" };
+  const sh = feedbackSheet_();
+  const row = findRow_(sh, quizId + "|" + reg.id, 1);
+  let mine = null;
+  if (row > 0) {
+    const hs = headers_(sh);
+    mine = pj_(rowToObj_(hs, sh.getRange(row, 1, 1, hs.length).getValues()[0]).answersJson, {});
+  }
+  return { quizTitle: quiz.title, questions: publicFeedbackQs_(quiz), answers: mine || {}, submitted: !!mine };
+}
+
+function submitFeedback_(reg, b) {
+  const quiz = quizById_(b.quizId);
+  if (!quiz) return { error: "কুইজ পাওয়া যায়নি" };
+  if (!quiz.feedbackOpen || !quiz.feedbackQs.length) return { error: "এই কুইজের মতামত-ফর্ম এখন চালু নেই" };
+  if (!feedbackEligible_(reg.id, quiz.id)) return { error: "পরীক্ষা শেষ করার পর মতামত দেওয়া যাবে" };
+  const inc = b.answers && typeof b.answers === "object" ? b.answers : {};
+  const clean = {};
+  for (let i = 0; i < quiz.feedbackQs.length; i++) {
+    const q = quiz.feedbackQs[i];
+    const v = inc[q.id];
+    if (q.type === "mcq") {
+      const k = parseInt(v, 10);
+      if (isNaN(k) || k < 0 || k >= q.options.length) {
+        if (q.required) return { error: "‘" + q.text + "’ — একটি উত্তর বেছে নিন" };
+        continue;
+      }
+      clean[q.id] = k;
+    } else {
+      const s = String(v || "").replace(/\r/g, "").replace(/[ \t]+/g, " ").trim().slice(0, 1000);
+      if (!s) {
+        if (q.required) return { error: "‘" + q.text + "’ — আপনার মতামত লিখুন" };
+        continue;
+      }
+      clean[q.id] = s.replace(/^[=+\-@]/, "'$&"); // শিটে সূত্র-ইনজেকশন ঠেকানো
+    }
+  }
+  const sh = feedbackSheet_();
+  const key = quiz.id + "|" + reg.id;
+  const now = new Date().toISOString();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const row = findRow_(sh, key, 1);
+    const hs = headers_(sh);
+    if (row > 0) {
+      sh.getRange(row, hs.indexOf("answersJson") + 1).setValue(JSON.stringify(clean));
+      sh.getRange(row, hs.indexOf("updatedAt") + 1).setValue(now);
+    } else {
+      appendByHeaders_(sh, { key: key, quizId: quiz.id, registrationId: reg.id, name: reg.name, className: reg.className, institution: reg.institution, phone: normPhone_(reg.phone), answersJson: JSON.stringify(clean), createdAt: now, updatedAt: now }, true);
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  return { saved: true };
+}
+
+/** অ্যাডমিন: মতামত-প্রশ্ন সংরক্ষণ */
+function feedbackSave_(b) {
+  const sh = getSheet_("Quizzes");
+  ensureHeaders_(sh, QUIZ_HEADERS);
+  const row = findRow_(sh, b.quizId);
+  if (row < 0) return { error: "কুইজ পাওয়া যায়নি" };
+  const raw = Array.isArray(b.questions) ? b.questions : [];
+  if (raw.length > 20) return { error: "সর্বোচ্চ ২০টি প্রশ্ন রাখা যায়" };
+  const out = [];
+  const seen = {};
+  for (let i = 0; i < raw.length; i++) {
+    const q = raw[i] || {};
+    const type = q.type === "text" ? "text" : "mcq";
+    const text = String(q.text || "").replace(/\s+/g, " ").trim().slice(0, 200);
+    if (text.length < 3) return { error: "প্রশ্ন " + (i + 1) + ": প্রশ্নের লেখা দিন" };
+    let options = [];
+    if (type === "mcq") {
+      options = (Array.isArray(q.options) ? q.options : []).map(function (o) { return String(o || "").replace(/\s+/g, " ").trim().slice(0, 100); }).filter(Boolean);
+      if (options.length < 2 || options.length > 8) return { error: "প্রশ্ন " + (i + 1) + ": ২ থেকে ৮টি অপশন দিন" };
+    }
+    let id = String(q.id || "").replace(/[^a-zA-Z0-9]/g, "").slice(0, 12);
+    if (!id || seen[id]) id = uuid_().replace(/-/g, "").slice(0, 8);
+    seen[id] = 1;
+    out.push({ id: id, type: type, text: text, options: options, required: !!q.required });
+  }
+  const hs = headers_(sh);
+  const set = function (k, v) { const c = sh.getRange(row, hs.indexOf(k) + 1); c.setNumberFormat("@"); c.setValue(v); };
+  set("feedbackQs", JSON.stringify(out));
+  set("feedbackOpen", b.open && out.length ? "TRUE" : "FALSE");
+  return { count: out.length, open: !!(b.open && out.length), questions: out };
+}
+
+function feedbackAdminGet_(quizId) {
+  const quiz = quizById_(quizId);
+  if (!quiz) return { error: "কুইজ পাওয়া যায়নি" };
+  return { title: quiz.title, open: quiz.feedbackOpen, questions: quiz.feedbackQs };
+}
+
+/** অ্যাডমিন: ফিডব্যাকের ফলাফল — MCQ-তে অপশনভিত্তিক গণনা ও %, লেখা মতামত, কে কে দিয়েছে */
+function feedbackResults_(quizId) {
+  const quiz = quizById_(quizId);
+  if (!quiz) return { error: "কুইজ পাওয়া যায়নি" };
+  const sh = feedbackSheet_();
+  const rows = sheetObjects_(sh).filter(function (r) { return String(r.quizId) === String(quizId); });
+  const resp = rows.map(function (r) { return { r: r, ans: pj_(r.answersJson, {}) }; });
+  const eligible = allAttempts_(quizId).list.filter(function (a) { return a.status !== "in_progress" && a.status !== "reset"; }).length;
+  const questions = quiz.feedbackQs.map(function (q) {
+    if (q.type === "mcq") {
+      const counts = q.options.map(function () { return 0; });
+      let answered = 0;
+      resp.forEach(function (x) { const v = x.ans[q.id]; if (typeof v === "number" && counts[v] !== undefined) { counts[v]++; answered++; } });
+      return {
+        id: q.id, type: "mcq", text: q.text, required: !!q.required, answered: answered,
+        options: q.options.map(function (o, i) { return { text: o, count: counts[i], pct: answered ? Math.round(counts[i] * 1000 / answered) / 10 : 0 }; }),
+      };
+    }
+    const texts = [];
+    resp.forEach(function (x) {
+      const v = x.ans[q.id];
+      if (typeof v === "string" && v) texts.push({ text: v, name: String(x.r.name), className: String(x.r.className), institution: String(x.r.institution), phone: normPhone_(x.r.phone), at: String(x.r.updatedAt || x.r.createdAt) });
+    });
+    return { id: q.id, type: "text", text: q.text, required: !!q.required, answered: texts.length, texts: texts };
+  });
+  return {
+    quiz: { id: quiz.id, title: quiz.title, open: quiz.feedbackOpen },
+    total: resp.length, eligible: eligible,
+    respondents: resp.map(function (x) { return { name: String(x.r.name), className: String(x.r.className), institution: String(x.r.institution), phone: normPhone_(x.r.phone), at: String(x.r.updatedAt || x.r.createdAt) }; })
+      .sort(function (a, b) { return a.at < b.at ? 1 : -1; }),
+    questions: questions,
+  };
+}
+
+/** প্রশ্ন-বিশ্লেষণ: প্রতিটি প্রশ্নে কোন অপশনে কত %, ঠিক/ভুল/উত্তর-না-দেওয়া কত % (গণ্য-হওয়া সব শিক্ষার্থীর ভিত্তিতে) */
+function questionStats_(quizId) {
+  const quiz = quizById_(quizId);
+  if (!quiz) return { error: "কুইজ পাওয়া যায়নি" };
+  finalizeExpired_(quizId);
+  const qmap = questionMap_();
+  const list = allAttempts_(quizId).list.filter(isDone_);
+  const stat = {};
+  list.forEach(function (a) {
+    const answers = pj_(a.answersJson, {});
+    pj_(a.orderJson, []).forEach(function (o) {
+      const q = qmap[o.q];
+      if (!q) return;
+      const s = stat[o.q] || (stat[o.q] = { assigned: 0, answered: 0, right: 0, wrong: 0, opts: q.options.map(function () { return 0; }) });
+      s.assigned++;
+      const ans = answers[o.q];
+      if (!ans) return;
+      s.answered++;
+      if (ans.o >= 0 && ans.o < s.opts.length) s.opts[ans.o]++;
+      if (ans.o === q.correct) s.right++; else s.wrong++;
+    });
+  });
+  const pct = function (n, d) { return d ? Math.round(n * 1000 / d) / 10 : 0; };
+  const rows = Object.keys(stat).map(function (qid) {
+    const q = qmap[qid];
+    const s = stat[qid];
+    return {
+      id: qid, text: String(q.text), correct: q.correct, assigned: s.assigned, answered: s.answered, unanswered: s.assigned - s.answered,
+      right: s.right, wrong: s.wrong, pRight: pct(s.right, s.assigned), pWrong: pct(s.wrong, s.assigned), pUnanswered: pct(s.assigned - s.answered, s.assigned),
+      options: q.options.map(function (o, i) { return { text: String(o), count: s.opts[i], pct: pct(s.opts[i], s.assigned), correct: i === q.correct }; }),
+    };
+  });
+  const tot = rows.reduce(function (m, r) { m.a += r.assigned; m.r += r.right; m.w += r.wrong; m.u += r.unanswered; return m; }, { a: 0, r: 0, w: 0, u: 0 });
+  return {
+    quiz: { id: quiz.id, title: quiz.title }, students: list.length, rows: rows,
+    overall: { pRight: pct(tot.r, tot.a), pWrong: pct(tot.w, tot.a), pUnanswered: pct(tot.u, tot.a) },
+  };
+}
+
+function riskReview_(quizId) {
+  const r = analyzeQuiz_(quizId);
+  if (r.error) return r;
+  const rows = r.rows.slice().sort(function (x, y) { return y.risk - x.risk || x.rank - y.rank; });
+  const count = function (lv) { return rows.filter(function (x) { return x.level === lv; }).length; };
+  return {
+    quiz: { id: r.quiz.id, title: r.quiz.title, certWinners: r.quiz.certWinners, perQuestionSec: r.quiz.perQuestionSec, negative: r.quiz.negative, marksPerQuestion: r.quiz.marksPerQuestion, questionCount: r.quiz.questionCount },
+    rows: rows, alerts: r.alerts, meta: r.meta,
+    summary: { total: rows.length, high: count("high"), mid: count("mid"), low: count("low"), penalized: rows.filter(function (x) { return x.penalty > 0; }).length, flagged: rows.filter(function (x) { return x.reviewStatus === "flagged"; }).length, cleared: rows.filter(function (x) { return x.reviewStatus === "cleared"; }).length },
+    thresholds: { high: RISK_HIGH, mid: RISK_MID }, weights: RISK_WEIGHTS,
+  };
+}
+
+/** একজনের প্রশ্নভিত্তিক সময়-রেখা: কোন প্রশ্নে কত সেকেন্ড, নড়াচড়া, কঠিনতা ও সঠিক/ভুল */
+function reviewDetail_(attemptId) {
+  const ctx = loadAttempt_(attemptId);
+  if (!ctx) return { error: "চেষ্টাটি পাওয়া যায়নি" };
+  const a = ctx.a;
+  const qmap = questionMap_();
+  const order = pj_(a.orderJson, []);
+  const answers = pj_(a.answersJson, {});
+  const tele = pj_(a.teleJson, {});
+  const timing = attemptTiming_(a, order, answers, tele, qmap);
+  const byQid = {};
+  timing.rows.forEach(function (r) { byQid[r.qid] = r; });
+  const stat = {};
+  allAttempts_(a.quizId).list.filter(isDone_).forEach(function (x) {
+    pj_(x.orderJson, []).forEach(function (o) {
+      const q = qmap[o.q];
+      if (!q) return;
+      const s = stat[o.q] || (stat[o.q] = { n: 0, ok: 0 });
+      s.n++;
+      const ans = pj_(x.answersJson, {})[o.q];
+      if (ans && ans.o === q.correct) s.ok++;
+    });
+  });
+  const rows = order.map(function (o, pos) {
+    const q = qmap[o.q];
+    const ans = answers[o.q];
+    const tr = byQid[o.q];
+    const tl = tele[o.q];
+    const st = stat[o.q];
+    return {
+      pos: pos + 1, text: q ? String(q.text).slice(0, 90) : "", answered: !!ans, correct: ans && q ? ans.o === q.correct : null,
+      dur: tr ? round1_(tr.dur) : null, idle: tr && tr.idle !== null ? round1_(tr.idle) : null, n: tr && tr.n !== null ? tr.n : null, read: tr ? round1_(tr.read) : round1_(readSec_(q)),
+      shownAt: tl && tl[0] !== null ? round1_(tl[0] / 1000) : null, p: st && st.n >= 5 ? Math.round(st.ok / st.n * 100) : null,
+    };
+  });
+  return { rows: rows, events: pj_(a.eventsJson, []), coarse: !timing.hasTele, fp: String(a.fp || "").slice(0, 8), ip: String(a.ip || "") };
+}
+
+/** নম্বর কাটা (বা ফেরত দেওয়া): rawScore আসল নম্বর রাখে, score = rawScore − penalty; র‍্যাংক/বিজয়ী/সনদ/ফলাফল-ইমেইল সবই score থেকে হিসাব হয় */
+function setPenalty_(b) {
+  const ctx = loadAttempt_(b.attemptId);
+  if (!ctx) return { error: "চেষ্টাটি পাওয়া যায়নি" };
+  const a = ctx.a;
+  if (!isDone_(a)) return { error: "শুধু জমা-হওয়া পরীক্ষায় নম্বর কাটা যায় (চলমান বা বাতিল নয়)" };
+  const quiz = quizById_(a.quizId);
+  const total = pj_(a.orderJson, []).length * (quiz ? quiz.marksPerQuestion : 1);
+  const pen = Math.round((+b.penalty) * 100) / 100;
+  if (!isFinite(pen) || pen < 0) return { error: "কাটার নম্বর ০ বা তার বেশি হতে হবে (০ দিলে কর্তন ফেরত যায়)" };
+  if (pen > total) return { error: "মোট নম্বর (" + total + ") এর বেশি কাটা যাবে না" };
+  const note = String(b.note || "").replace(/\s+/g, " ").trim().slice(0, 200);
+  if (pen > 0 && !note) return { error: "কেন নম্বর কাটা হচ্ছে — কারণটি লিখুন (অডিট লগে থাকবে)" };
+  ensureHeaders_(getSheet_("Attempts"), ATTEMPT_HEADERS);
+  const ctx2 = loadAttempt_(b.attemptId);
+  const x = ctx2.a;
+  const raw = x.rawScore === "" || x.rawScore === undefined || x.rawScore === null ? +x.score || 0 : +x.rawScore;
+  const before = +x.score || 0;
+  x.rawScore = raw;
+  x.penalty = pen;
+  x.penaltyNote = pen > 0 ? note : "";
+  x.score = Math.round((raw - pen) * 100) / 100;
+  saveAttempt_(ctx2);
+  cacheDrop_(["win_" + String(x.quizId)]);
+  return { score: x.score, before: before, rawScore: raw, penalty: pen, name: String(x.name) };
+}
+
+function setReviewMark_(b) {
+  const ctx = loadAttempt_(b.attemptId);
+  if (!ctx) return { error: "চেষ্টাটি পাওয়া যায়নি" };
+  const st = String(b.status || "");
+  if (["", "cleared", "flagged"].indexOf(st) < 0) return { error: "অবস্থা ঠিক নেই" };
+  ensureHeaders_(getSheet_("Attempts"), ATTEMPT_HEADERS);
+  const ctx2 = loadAttempt_(b.attemptId);
+  ctx2.a.reviewStatus = st;
+  ctx2.a.reviewNote = String(b.note || "").replace(/\s+/g, " ").trim().slice(0, 200);
+  saveAttempt_(ctx2);
+  return { name: String(ctx2.a.name), status: st };
+}
+
+
+/* =====================================================================
+ * ভাইভা — যারা বাতিল হয়েছে বা নিয়ম ভঙ্গে অটো-জমা (সাসপেন্ড) হয়েছে তাদের জন্য
+ * কুইজে আগে থেকে গুগল মিট লিংক ঠিক করা থাকে; বাতিল/অটো-জমা হলে মেইল যায়।
+ * ভাইভার পর অ্যাডমিন নম্বর দিলে তারা মূল ফলাফল-তালিকায় ঢোকে (নামের পাশে ‘ভাইভা’)।
+ * vivaStatus: "" (ভাইভা-ধারা নেই) | "pending" (অপেক্ষায়) | "done" (নম্বর দেওয়া) | "absent" (অনুপস্থিত — পরীক্ষা বাতিল)
+ * ===================================================================== */
+
+
+/* ---------- ভাইভার স্লট ---------- */
+function slotsOf_(quiz) { return Array.isArray(quiz.vivaSlots) ? quiz.vivaSlots : []; }
+
+/** একজনের ভাইভার সময়/লিংক। স্লট-ব্যবস্থা থাকলে বরাদ্দ স্লট (না থাকলে null); না থাকলে কুইজের একক সময়/লিংক */
+function slotFor_(quiz, a) {
+  const slots = slotsOf_(quiz);
+  if (!slots.length) return { id: "", at: quiz.vivaAt, link: quiz.vivaLink };
+  const s = slots.filter(function (x) { return x.id === String(a.vivaSlot || ""); })[0];
+  return s ? { id: s.id, at: s.at, link: s.link || quiz.vivaLink } : null;
+}
+
+/** বাতিল/অটো-জমা হওয়াদের ঘটনার ক্রমে (আগে যে, তার আগে) প্রথম স্লট থেকে ভরাট করে; ভরলে পরের স্লট। ফেরত: নতুন বরাদ্দ সংখ্যা */
+function assignVivaSlots_(quizId) {
+  const quiz = quizById_(quizId);
+  if (!quiz) return 0;
+  const slots = slotsOf_(quiz).slice().sort(function (x, y) { return new Date(x.at) - new Date(y.at); });
+  if (!slots.length) return 0;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    ensureHeaders_(getSheet_("Attempts"), ATTEMPT_HEADERS);
+    const data = allAttempts_(quizId);
+    const col = data.hs.indexOf("vivaSlot") + 1;
+    if (col < 1) return 0;
+    const cand = data.list.filter(function (a) {
+      return (a.status === "cancelled" || a.status === "auto_submitted") && String(a.vivaStatus || "") !== "";
+    }).sort(function (x, y) { return (+x.submittedAtMs || 0) - (+y.submittedAtMs || 0); });
+    const valid = {}, used = {};
+    slots.forEach(function (s) { valid[s.id] = 1; used[s.id] = 0; });
+    cand.forEach(function (a) { const id = String(a.vivaSlot || ""); if (id && valid[id]) used[id]++; });
+    const ash = getSheet_("Attempts");
+    let n = 0;
+    cand.forEach(function (a) {
+      const id = String(a.vivaSlot || "");
+      if (id && valid[id]) return;
+      for (let i = 0; i < slots.length; i++) {
+        if (used[slots[i].id] < slots[i].cap) { used[slots[i].id]++; ash.getRange(a._row, col).setValue(slots[i].id); n++; return; }
+      }
+    });
+    return n;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** একজনকে হাতে অন্য স্লটে সরানো ("" = বরাদ্দ তুলে নেওয়া) */
+function vivaAssign_(b) {
+  const ctx = loadAttempt_(b.attemptId);
+  if (!ctx) return { error: "চেষ্টাটি পাওয়া যায়নি" };
+  const quiz = quizById_(ctx.a.quizId);
+  if (!quiz) return { error: "কুইজ পাওয়া যায়নি" };
+  const slotId = String(b.slotId || "");
+  const slots = slotsOf_(quiz);
+  if (slotId) {
+    const s = slots.filter(function (x) { return x.id === slotId; })[0];
+    if (!s) return { error: "স্লট পাওয়া যায়নি" };
+    const used = allAttempts_(quiz.id).list.filter(function (a) { return String(a.vivaSlot || "") === slotId && a.id !== ctx.a.id && (a.status === "cancelled" || a.status === "auto_submitted") && String(a.vivaStatus || "") !== ""; }).length;
+    if (used >= s.cap) return { error: "এই স্লট পূর্ণ (" + s.cap + " জন) — আগে ধারণক্ষমতা বাড়ান বা অন্য স্লট বেছে নিন" };
+  }
+  ensureHeaders_(getSheet_("Attempts"), ATTEMPT_HEADERS);
+  const ctx2 = loadAttempt_(b.attemptId);
+  ctx2.a.vivaSlot = slotId;
+  ctx2.a.vivaMailedAt = ""; // স্লট বদলেছে — নতুন মেইল দরকার
+  saveAttempt_(ctx2);
+  return { name: String(ctx2.a.name), slotId: slotId };
+}
+
+function vivaReasonText_(a) {
+  return a.status === "cancelled"
+    ? "সন্দেহজনক কার্যকলাপ শনাক্ত হওয়ায় আয়োজকরা আপনার পরীক্ষা বাতিল করেছেন"
+    : "পরীক্ষার নিয়ম ভঙ্গ (যেমন বারবার ট্যাব/উইন্ডো পরিবর্তন) শনাক্ত হওয়ায় আপনার পরীক্ষা স্বয়ংক্রিয়ভাবে জমা (সাসপেন্ড) হয়েছে";
+}
+
+function escHtml_(s) { return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+
+/** ভাইভার আমন্ত্রণ-মেইল; সফল হলে true */
+function sendVivaInvite_(a, quiz) {
+  if (!quiz.vivaLink) return false;
+  const slot = slotFor_(quiz, a);
+  if (!slot) return false; // স্লট এখনো বরাদ্দ হয়নি
+  const sh = getSheet_("Registrations");
+  const row = findRow_(sh, a.registrationId);
+  if (row < 0) return false;
+  const hs = headers_(sh);
+  const reg = rowToObj_(hs, sh.getRange(row, 1, 1, hs.length).getValues()[0]);
+  const when = slot.at ? bnDateTime_(slot.at) : "";
+  const link = escHtml_(slot.link || quiz.vivaLink);
+  return sendMailSafe_(
+    reg.email,
+    "নববর্ষ কুইজ-২০২৭ — আপনার ভাইভার সময় ও লিংক",
+    mailLayout_("ভাইভায় অংশ নিন", [
+      "প্রিয় " + escHtml_(reg.name) + ", ‘" + escHtml_(quiz.title) + "’ কুইজে " + vivaReasonText_(a) + "।",
+      "তাই আপনার <b>ভাইভা</b> নেওয়া হবে" + (when ? " — সময়: <b>" + when + "</b> (বাংলাদেশ সময়)" : "") + "।",
+      '<a href="' + link + '" style="background:#d81b60;color:#fff;padding:11px 20px;border-radius:8px;text-decoration:none;font-weight:bold;display:inline-block">Google Meet-এ যুক্ত হোন</a><br><span style="font-size:12px;color:#666">' + link + "</span>",
+      quiz.vivaNote ? escHtml_(quiz.vivaNote) : "",
+      "<b>নির্ধারিত সময়ে এই লিংকে যুক্ত হয়ে ভাইভা না দিলে আপনার পরীক্ষা বাতিল বলে গণ্য হবে</b> এবং ফলাফল-তালিকায় আপনার নাম থাকবে না। ভাইভা শেষে আয়োজকরা আপনার নম্বর দেবেন।",
+    ].filter(Boolean), false)
+  );
+}
+
+function vivaTotal_(quiz, a) {
+  return Math.round(pj_(a.orderJson, []).length * quiz.marksPerQuestion * 100) / 100 || quiz.questionCount * quiz.marksPerQuestion;
+}
+
+function vivaList_(quizId) {
+  const quiz = quizById_(quizId);
+  if (!quiz) return { error: "কুইজ পাওয়া যায়নি" };
+  finalizeExpired_(quizId);
+  assignVivaSlots_(quizId); // স্লটে জায়গা থাকলে অপেক্ষমাণরা বসে যায়
+  const regs = {};
+  sheetObjects_(getSheet_("Registrations")).forEach(function (r) { regs[r.id] = r; });
+  const list = allAttempts_(quizId).list.filter(function (a) {
+    return a.status === "cancelled" || a.status === "auto_submitted" || (String(a.vivaStatus || "") !== "" && a.status !== "reset");
+  });
+  const rows = list.map(function (a) {
+    const r = regs[a.registrationId] || {};
+    const v = String(a.vivaStatus || "") || "pending"; // লিংক বসানোর আগে হওয়া বাতিলও ‘অপেক্ষায়’
+    return {
+      id: a.id, name: String(a.name), nameEn: String(r.nameEn || ""), className: String(a.className), institution: String(a.institution), phone: normPhone_(a.phone), email: String(r.email || ""),
+      status: a.status, statusLabel: STATUS_BN[a.status] || a.status, reason: String(a.cancelReason || a.submitReason || ""), tabs: +a.tab || 0,
+      examScore: a.status === "auto_submitted" ? (+a.rawScore || +a.score || 0) : null, total: vivaTotal_(quiz, a),
+      viva: v, vivaScore: a.vivaScore === "" || a.vivaScore === undefined ? null : +a.vivaScore, vivaNote: String(a.vivaNote || ""),
+      mailedAt: String(a.vivaMailedAt || ""), startedAt: +a.startedAtMs || 0, caseAt: +a.submittedAtMs || 0,
+      whatsapp: String(r.whatsapp || ""),
+      slotId: String(a.vivaSlot || ""), slotAt: (slotFor_(quiz, a) || {}).at || "", slotLink: (slotFor_(quiz, a) || {}).link || "",
+    };
+  }).sort(function (x, y) { return (x.viva === "pending" ? 0 : 1) - (y.viva === "pending" ? 0 : 1) || x.caseAt - y.caseAt; });
+  const slots = slotsOf_(quiz).map(function (s) {
+    return { id: s.id, at: s.at, cap: s.cap, link: s.link || "", used: rows.filter(function (r) { return r.slotId === s.id; }).length };
+  });
+  return {
+    slots: slots,
+    quiz: { id: quiz.id, title: quiz.title, vivaLink: quiz.vivaLink, vivaAt: quiz.vivaAt, vivaNote: quiz.vivaNote, marks: quiz.marksPerQuestion, questionCount: quiz.questionCount, resultPublished: quiz.resultPublished },
+    rows: rows,
+    summary: { total: rows.length, pending: rows.filter(function (r) { return r.viva === "pending"; }).length, done: rows.filter(function (r) { return r.viva === "done"; }).length, absent: rows.filter(function (r) { return r.viva === "absent"; }).length, notMailed: rows.filter(function (r) { return r.viva === "pending" && !r.mailedAt && (!slots.length || r.slotId); }).length, noSlot: slots.length ? rows.filter(function (r) { return !r.slotId; }).length : 0 },
+  };
+}
+
+function vivaSetup_(b) {
+  const sh = getSheet_("Quizzes");
+  ensureHeaders_(sh, QUIZ_HEADERS);
+  const row = findRow_(sh, b.quizId);
+  if (row < 0) return { error: "কুইজ পাওয়া যায়নি" };
+  const link = String(b.vivaLink || "").trim();
+  if (link && !/^https:\/\/[^\s"<>]{6,300}$/.test(link)) return { error: "গুগল মিট লিংক https:// দিয়ে শুরু হতে হবে (যেমনঃ https://meet.google.com/abc-defg-hij)" };
+  let at = String(b.vivaAt || "").trim();
+  if (at && isNaN(new Date(at).getTime())) return { error: "ভাইভার তারিখ-সময় ঠিক নেই" };
+  const note = String(b.vivaNote || "").replace(/\s+/g, " ").trim().slice(0, 300);
+  const hs = headers_(sh);
+  const old = rowToObj_(hs, sh.getRange(row, 1, 1, hs.length).getValues()[0]);
+  const set = function (k, v) { const c = sh.getRange(row, hs.indexOf(k) + 1); c.setNumberFormat("@"); c.setValue(v); };
+  set("vivaLink", link);
+  set("vivaAt", at);
+  set("vivaNote", note);
+  let slotsChanged = false;
+  if (Array.isArray(b.slots)) {
+    const clean = [];
+    const seen = {};
+    for (let i = 0; i < b.slots.length && i < 60; i++) {
+      const s = b.slots[i] || {};
+      const sat = String(s.at || "").trim();
+      const cap = Math.floor(+s.cap);
+      const sl = String(s.link || "").trim();
+      if (!sat || isNaN(new Date(sat).getTime())) return { error: "স্লট " + (i + 1) + ": তারিখ-সময় ঠিক নেই" };
+      if (!(cap >= 1 && cap <= 500)) return { error: "স্লট " + (i + 1) + ": জনসংখ্যা ১ থেকে ৫০০-এর মধ্যে দিন" };
+      if (sl && !/^https:\/\/[^\s"<>]{6,300}$/.test(sl)) return { error: "স্লট " + (i + 1) + ": লিংক https:// দিয়ে শুরু হতে হবে" };
+      let id = String(s.id || "").replace(/[^a-zA-Z0-9]/g, "").slice(0, 12);
+      if (!id || seen[id]) id = uuid_().replace(/-/g, "").slice(0, 8);
+      seen[id] = 1;
+      clean.push({ id: id, at: sat, cap: cap, link: sl });
+    }
+    set("vivaSlots", JSON.stringify(clean));
+    slotsChanged = true;
+    // বদলানো/মোছা/ছোট-হওয়া স্লটের শিক্ষার্থীদের বরাদ্দ ও মেইল-চিহ্ন সরানো — তারা নতুন করে বসবে ও নতুন মেইল পাবে
+    const ash0 = getSheet_("Attempts");
+    ensureHeaders_(ash0, ATTEMPT_HEADERS);
+    const data0 = allAttempts_(b.quizId);
+    const cSlot = data0.hs.indexOf("vivaSlot") + 1, cMail = data0.hs.indexOf("vivaMailedAt") + 1;
+    const oldSlots = Array.isArray(old.vivaSlots) ? old.vivaSlots : pj_(old.vivaSlots, []);
+    const byId = {};
+    clean.forEach(function (s) { byId[s.id] = s; });
+    const oldById = {};
+    oldSlots.forEach(function (s) { oldById[s.id] = s; });
+    const count = {};
+    data0.list.filter(function (a) { return String(a.vivaSlot || "") !== "" && (a.status === "cancelled" || a.status === "auto_submitted"); })
+      .sort(function (x, y) { return (+x.submittedAtMs || 0) - (+y.submittedAtMs || 0); })
+      .forEach(function (a) {
+        const id = String(a.vivaSlot);
+        const ns = byId[id];
+        if (!ns) { ash0.getRange(a._row, cSlot).setValue(""); ash0.getRange(a._row, cMail).setValue(""); return; }
+        count[id] = (count[id] || 0) + 1;
+        if (count[id] > ns.cap) { ash0.getRange(a._row, cSlot).setValue(""); ash0.getRange(a._row, cMail).setValue(""); return; }
+        const os = oldById[id];
+        if (os && (os.at !== ns.at || (os.link || "") !== (ns.link || ""))) ash0.getRange(a._row, cMail).setValue("");
+      });
+  }
+  let marked = 0;
+  if (link) {
+    // এখনো ভাইভা-ধারায় না ঢোকা বাতিল/অটো-জমা হওয়াদের ‘অপেক্ষায়’ করা
+    const ash = getSheet_("Attempts");
+    ensureHeaders_(ash, ATTEMPT_HEADERS);
+    const data = allAttempts_(b.quizId);
+    const col = data.hs.indexOf("vivaStatus") + 1;
+    data.list.forEach(function (a) {
+      if ((a.status === "cancelled" || a.status === "auto_submitted") && !String(a.vivaStatus || "")) { ash.getRange(a._row, col).setValue("pending"); marked++; }
+    });
+    if (marked) cacheDrop_(["win_" + b.quizId]);
+  }
+  const assigned = link ? assignVivaSlots_(b.quizId) : 0;
+  return { quizTitle: String(old.title || ""), marked: marked, linkSet: !!link, assigned: assigned, slotsChanged: slotsChanged };
+}
+
+/** ভাইভার আমন্ত্রণ-মেইল পাঠানো (একসাথে সর্বোচ্চ ২৫ জন; বাকিটা আবার চাপলে) */
+function vivaMail_(b) {
+  const quiz = quizById_(b.quizId);
+  if (!quiz) return { error: "কুইজ পাওয়া যায়নি" };
+  if (!quiz.vivaLink) return { error: "আগে ভাইভার গুগল মিট লিংক সংরক্ষণ করুন" };
+  ensureHeaders_(getSheet_("Attempts"), ATTEMPT_HEADERS);
+  assignVivaSlots_(b.quizId);
+  const want = Array.isArray(b.attemptIds) && b.attemptIds.length ? b.attemptIds.reduce(function (m, id) { m[id] = 1; return m; }, {}) : null;
+  const data = allAttempts_(b.quizId);
+  const todo = data.list.filter(function (a) {
+    if (a.status !== "cancelled" && a.status !== "auto_submitted") return false;
+    if (String(a.vivaStatus || "pending") !== "pending") return false;
+    if (!slotFor_(quiz, a)) return false; // স্লট বরাদ্দ হয়নি
+    return want ? want[a.id] : !a.vivaMailedAt;
+  });
+  const batch = todo.slice(0, 25);
+  let sent = 0, failed = 0;
+  const ash = getSheet_("Attempts");
+  const mc = data.hs.indexOf("vivaMailedAt") + 1;
+  const sc = data.hs.indexOf("vivaStatus") + 1;
+  batch.forEach(function (a) {
+    if (sendVivaInvite_(a, quiz)) {
+      ash.getRange(a._row, mc).setValue(new Date().toISOString());
+      if (!String(a.vivaStatus || "")) ash.getRange(a._row, sc).setValue("pending");
+      sent++;
+    } else failed++;
+  });
+  return { sent: sent, failed: failed, remaining: Math.max(0, todo.length - batch.length) };
+}
+
+function vivaMark_(b) {
+  const ctx = loadAttempt_(b.attemptId);
+  if (!ctx) return { error: "চেষ্টাটি পাওয়া যায়নি" };
+  const a0 = ctx.a;
+  if (a0.status !== "cancelled" && a0.status !== "auto_submitted") return { error: "ভাইভা শুধু বাতিল বা অটো-জমা হওয়া পরীক্ষার জন্য" };
+  const quiz = quizById_(a0.quizId);
+  if (!quiz) return { error: "কুইজ পাওয়া যায়নি" };
+  const st = String(b.vivaStatus || "");
+  if (["pending", "done", "absent"].indexOf(st) < 0) return { error: "অবস্থা ঠিক নেই" };
+  ensureHeaders_(getSheet_("Attempts"), ATTEMPT_HEADERS);
+  const ctx2 = loadAttempt_(b.attemptId);
+  const a = ctx2.a;
+  const total = vivaTotal_(quiz, a);
+  const note = String(b.vivaNote || "").replace(/\s+/g, " ").trim().slice(0, 300);
+  const before = +a.score || 0;
+  if (st === "done") {
+    const sc = Math.round((+b.vivaScore) * 100) / 100;
+    if (!isFinite(sc) || sc < 0 || sc > total) return { error: "ভাইভার নম্বর ০ থেকে " + total + "-এর মধ্যে দিন" };
+    a.vivaScore = sc;
+    a.rawScore = sc;
+    a.score = Math.round((sc - (+a.penalty || 0)) * 100) / 100;
+    if (!(+a.timeMs > 0)) a.timeMs = Math.max(0, (+a.submittedAtMs || Date.now()) - (+a.startedAtMs || Date.now()));
+  } else {
+    if (String(a.vivaStatus) === "done") { // ভাইভার নম্বর তুলে নিলে আগের (পরীক্ষার) নম্বরে ফেরা
+      const orig = scoreAttempt_(a, quiz, questionMap_());
+      a.score = orig.score;
+    }
+    a.vivaScore = "";
+    a.rawScore = "";
+  }
+  a.vivaStatus = st;
+  a.vivaNote = note;
+  saveAttempt_(ctx2);
+  cacheDrop_(["win_" + String(a.quizId)]);
+  return { name: String(a.name), status: st, score: +a.score || 0, before: before };
+}
+
+/** প্রতি ৫ মিনিটের টাইমারে: বাতিল/অটো-জমা হয়ে যাদের ভাইভার মেইল যায়নি তাদের পাঠানো (লিংক ঠিক করা থাকলে) */
+function vivaMailTick_() {
+  const quizzes = allQuizzes_().filter(function (q) { return q.vivaLink && q.status === "published"; });
+  if (!quizzes.length) return;
+  let budget = 15;
+  quizzes.forEach(function (q) {
+    if (budget <= 0) return;
+    assignVivaSlots_(q.id);
+    const data = allAttempts_(q.id);
+    const need = data.list.filter(function (a) {
+      return (a.status === "cancelled" || a.status === "auto_submitted") && String(a.vivaStatus) === "pending" && !a.vivaMailedAt && slotFor_(q, a);
+    }).slice(0, budget);
+    if (!need.length) return;
+    const ash = getSheet_("Attempts");
+    const mc = data.hs.indexOf("vivaMailedAt") + 1;
+    need.forEach(function (a) {
+      budget--;
+      if (sendVivaInvite_(a, q) && mc > 0) ash.getRange(a._row, mc).setValue(new Date().toISOString());
+    });
+  });
 }
 
 function overview_() {
@@ -2068,7 +3246,7 @@ function doPost(e) {
     const A = function (act, detail) { audit_(adminName, act, detail); };
 
     /* ---------- শিক্ষার্থী (যাচাইসহ) ---------- */
-    const studentActions = ["studentMe", "quizInfo", "startQuiz", "syncQuiz", "submitQuiz", "studentCertificate"];
+    const studentActions = ["studentMe", "updateProfile", "quizInfo", "startQuiz", "syncQuiz", "submitQuiz", "studentCertificate", "feedbackForm", "submitFeedback"];
     let reg = null;
     if (studentActions.indexOf(action) >= 0) {
       reg = studentAuth_(b.token, action === "startQuiz");
@@ -2106,8 +3284,11 @@ function doPost(e) {
         return ok_({ token: token });
       }
       case "studentMe": return ok_(studentMe_(reg));
+      case "updateProfile": return res_(updateProfile_(reg, b.token, b));
       case "quizInfo": return res_(quizInfo_(reg, b.quizId));
-      case "startQuiz": return res_(startQuiz_(reg, b.quizId));
+      case "feedbackForm": return res_(feedbackForm_(reg, b.quizId));
+      case "submitFeedback": return res_(submitFeedback_(reg, b));
+      case "startQuiz": return res_(startQuiz_(reg, b.quizId, { fp: b.fp, ip: b.ip }));
       case "studentCertificate": return res_(studentCertificate_(reg, b.quizId, b.kind));
       case "verifyCertificate": return res_(verifyCertificate_(b.code));
       case "syncQuiz": return res_(syncQuiz_(reg, b, false));
@@ -2244,24 +3425,37 @@ function doPost(e) {
       case "adminMonitor": return res_(monitor_(b.quizId));
       case "adminAttemptDetail": return res_(attemptDetail_(b.attemptId));
       case "adminCancelAttempt": {
+        ensureHeaders_(getSheet_("Attempts"), ATTEMPT_HEADERS);
         const ctx = loadAttempt_(b.attemptId);
         if (!ctx) return fail_("চেষ্টাটি পাওয়া যায়নি");
         if (ctx.a.status !== "in_progress") return fail_("এই পরীক্ষা এখন আর চলছে না — শুধু চলমান পরীক্ষা বাতিল করা যায়।");
+        const quiz = quizById_(ctx.a.quizId);
         ctx.a.status = "cancelled";
         ctx.a.cancelReason = String(b.reason || "");
         ctx.a.submittedAtMs = Date.now();
+        if (quiz && quiz.vivaLink) ctx.a.vivaStatus = "pending";
         saveAttempt_(ctx);
-        const quiz = quizById_(ctx.a.quizId);
-        notifyCancelled_(ctx.a.registrationId, quiz ? quiz.title : "");
+        if (quiz && quiz.vivaLink) {
+          assignVivaSlots_(quiz.id);
+          const fresh = loadAttempt_(b.attemptId); // বরাদ্দ-করা স্লটসহ
+          if (fresh && sendVivaInvite_(fresh.a, quiz)) { fresh.a.vivaMailedAt = new Date().toISOString(); saveAttempt_(fresh); }
+        } else notifyCancelled_(ctx.a.registrationId, quiz ? quiz.title : "");
         A("পরীক্ষা বাতিল", ctx.a.name + " — " + String(b.reason || ""));
         return ok_({});
       }
       case "adminResetAttempt": {
+        ensureHeaders_(getSheet_("Attempts"), ATTEMPT_HEADERS);
         const ctx = loadAttempt_(b.attemptId);
         if (!ctx) return fail_("চেষ্টাটি পাওয়া যায়নি");
+        const prev = ctx.a.status;
+        const lateMin = Math.max(0, Math.min(1440, Math.floor(+b.lateMin || 0)));
         ctx.a.status = "reset";
+        ctx.a.resetPassUntil = lateMin > 0 ? Date.now() + lateMin * 60000 : "";
+        ctx.a.vivaStatus = "";
+        ctx.a.vivaSlot = "";
         saveAttempt_(ctx);
-        A("পরীক্ষা রিসেট", ctx.a.name);
+        cacheDrop_(["win_" + String(ctx.a.quizId), "st_" + String(ctx.a.registrationId)]);
+        A("পরীক্ষা রিসেট", ctx.a.name + " (আগের অবস্থা: " + (STATUS_BN[prev] || prev) + (lateMin ? ", দেরিতে ঢোকার সুযোগ " + lateMin + " মিনিট" : "") + ")");
         return ok_({});
       }
       case "adminListRelays": return ok_(listRelays_());
@@ -2273,8 +3467,8 @@ function doPost(e) {
       case "adminListSignatories": return ok_(listSignatories_());
       case "adminSaveSignatory": { const r = saveSignatory_(b); if (!r.error) A("স্বাক্ষরকারী সংরক্ষণ", b.name); return res_(r); }
       case "adminDeleteSignatory": { const e = deleteSignatory_(b.id); if (!e) A("স্বাক্ষরকারী মোছা", b.id); return e ? fail_(e) : ok_({}); }
-      case "adminGetCertText": return ok_(getCertText_());
-      case "adminSaveCertText": { const r = saveCertText_(b.texts); A("সনদের লেখা বদল", Object.keys(r).join(", ") || "ডিফল্টে ফেরত"); return ok_(r); }
+      case "adminGetCertText": return ok_(getCertText_(b.lang));
+      case "adminSaveCertText": { const r = saveCertText_(b.texts, b.lang); A("সনদের লেখা বদল", Object.keys(r).join(", ") || "ডিফল্টে ফেরত"); return ok_(r); }
       case "adminSaveCertConfig": {
         const e = saveCertConfig_(b);
         if (e) return fail_(e);
@@ -2296,6 +3490,20 @@ function doPost(e) {
       case "adminExtendTime": { const r = extendTime_(b); if (!r.error) A("সময় বাড়ানো", "+" + b.minutes + " মিনিট — " + (b.attemptId ? "একজন" : r.count + " জন")); return res_(r); }
       case "adminBackupNow": { const r = backupNow_(); A("ব্যাকআপ", r.name); return ok_(r); }
       case "adminQuizResults": return res_(quizResults_(b.quizId));
+      case "adminRiskReview": return res_(riskReview_(b.quizId));
+      case "adminVivaList": return res_(vivaList_(b.quizId));
+      case "adminPublishCheck": return res_(publishCheck_(b.quizId));
+      case "adminQuestionStats": return res_(questionStats_(b.quizId));
+      case "adminFeedbackGet": return res_(feedbackAdminGet_(b.quizId));
+      case "adminFeedbackSave": { const r = feedbackSave_(b); if (!r.error) A("মতামত-ফর্ম", String(b.quizId).slice(0, 8) + " — " + r.count + "টি প্রশ্ন, " + (r.open ? "চালু" : "বন্ধ")); return res_(r); }
+      case "adminFeedbackResults": return res_(feedbackResults_(b.quizId));
+      case "adminVivaAssign": { const r = vivaAssign_(b); if (!r.error) A("ভাইভার স্লট বদল", r.name + (r.slotId ? "" : " — বরাদ্দ তোলা হয়েছে")); return res_(r); }
+      case "adminVivaSetup": { const r = vivaSetup_(b); if (!r.error) A("ভাইভা সেটআপ", r.quizTitle + (r.linkSet ? " — লিংক সংরক্ষিত" : " — লিংক মোছা") + (r.marked ? " (" + r.marked + " জন ভাইভা-ধারায়)" : "")); return res_(r); }
+      case "adminVivaMail": { const r = vivaMail_(b); if (!r.error) A("ভাইভার মেইল", r.sent + " জন" + (r.failed ? " (ব্যর্থ " + r.failed + ")" : "")); return res_(r); }
+      case "adminVivaMark": { const r = vivaMark_(b); if (!r.error) A("ভাইভা নম্বর", r.name + " — " + (r.status === "done" ? "নম্বর " + r.score : r.status === "absent" ? "অনুপস্থিত" : "অপেক্ষায়")); return res_(r); }
+      case "adminReviewDetail": return res_(reviewDetail_(b.attemptId));
+      case "adminSetPenalty": { const r = setPenalty_(b); if (!r.error) A(r.penalty > 0 ? "নম্বর কর্তন" : "নম্বর কর্তন ফেরত", r.name + " — " + r.before + " → " + r.score + (b.note ? " (" + String(b.note).slice(0, 80) + ")" : "")); return res_(r); }
+      case "adminReviewMark": { const r = setReviewMark_(b); if (!r.error) A("রিভিউ চিহ্ন", r.name + " — " + (r.status === "cleared" ? "ঠিক আছে" : r.status === "flagged" ? "সন্দেহজনক" : "চিহ্ন মোছা")); return res_(r); }
 
       default:
         return fail_("অজানা action");

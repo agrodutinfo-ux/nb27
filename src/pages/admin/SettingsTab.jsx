@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../lib/api";
-import { bn, fmtDateTime } from "../../lib/format";
+import { bn, fmtDateTime, isoToLocalInput, localInputToIso } from "../../lib/format";
 import { Badge, Btn, Field, Msg } from "./ui";
 import Loader from "../../components/Loader";
 
@@ -31,7 +31,7 @@ export default function SettingsTab({ call }) {
     ]);
     if (e.ok) setAdmins(e.data);
     call((t) => api.adminAuditLog(t)).then((r) => r.ok && setAudit(r.data));
-    if (a.ok) setS({ regFee: a.data.regFee, bkashNumber: a.data.bkashNumber, siteUrl: a.data.siteUrl || "", maintenanceMode: !!a.data.maintenanceMode, syncSeconds: a.data.syncSeconds || 5 });
+    if (a.ok) setS({ regFee: a.data.regFee, bkashNumber: a.data.bkashNumber, siteUrl: a.data.siteUrl || "", maintenanceMode: !!a.data.maintenanceMode, syncSeconds: a.data.syncSeconds || 5, deadlineLocal: a.data.registrationDeadlineMs ? isoToLocalInput(new Date(a.data.registrationDeadlineMs).toISOString()) : "" });
     if (b.ok) setNotices(b.data);
     if (c.ok) setContacts(c.data);
     if (d.ok) setOverview(d.data);
@@ -44,7 +44,7 @@ export default function SettingsTab({ call }) {
   async function save() {
     setSaving(true);
     setMsg(null);
-    const res = await call((t) => api.adminUpdateSettings(t, { ...s, maintenanceMode: s.maintenanceMode ? "TRUE" : "FALSE" }));
+    const res = await call((t) => api.adminUpdateSettings(t, { regFee: s.regFee, bkashNumber: s.bkashNumber, siteUrl: s.siteUrl, syncSeconds: s.syncSeconds, maintenanceMode: s.maintenanceMode ? "TRUE" : "FALSE", registrationDeadline: localInputToIso(s.deadlineLocal) }));
     setSaving(false);
     setMsg(res.ok ? { type: "ok", text: "সেটিংস সংরক্ষিত হয়েছে।" } : { type: "err", text: res.message });
   }
@@ -107,6 +107,13 @@ export default function SettingsTab({ call }) {
           </Field>
           <Field label="সাইটের লিংক" hint="ইমেইলে ‘লগইন’ বাটনের লিংক হিসেবে যায়। যেমনঃ https://noboborsho-quiz.netlify.app">
             <input className="input" value={s.siteUrl} onChange={(e) => setS({ ...s, siteUrl: e.target.value })} />
+          </Field>
+          <Field label="নিবন্ধনের শেষ সময় (বাংলাদেশ সময়)" hint="এই সময়ের পর আর কেউ নিবন্ধন করতে পারবে না (ফর্ম বন্ধ, হোমে ‘নিবন্ধন বন্ধ’ দেখাবে; আগে নিবন্ধন করাদের লগইন/পরীক্ষা ঠিক থাকবে)। ফাঁকা রাখলে কোনো সীমা নেই — আগের মতোই চলবে।">
+            <div className="flex gap-2">
+              <input type="datetime-local" className="input" value={s.deadlineLocal} onChange={(e) => setS({ ...s, deadlineLocal: e.target.value })} />
+              {s.deadlineLocal && <Btn tone="ghost" type="button" onClick={() => setS({ ...s, deadlineLocal: "" })}>মুছুন</Btn>}
+            </div>
+            {s.deadlineLocal && new Date(localInputToIso(s.deadlineLocal)).getTime() < Date.now() && <p className="mt-1 text-xs font-bold text-[var(--color-redpen)]">⚠ এই সময় পার হয়ে গেছে — সংরক্ষণ করলে নিবন্ধন এখনই বন্ধ হবে।</p>}
           </Field>
           <Field label="পরীক্ষার সিঙ্ক ব্যবধান (সেকেন্ড)" hint="কত সেকেন্ড পর পর শিক্ষার্থীর তথ্য অ্যাডমিনের কাছে আসবে। ডিফল্ট ৫। অনেক পরীক্ষার্থী হলে ৮–১০ দিলে Google Sheet-এর উপর চাপ কমে।">
             <input type="number" min="2" className="input" value={s.syncSeconds} onChange={(e) => setS({ ...s, syncSeconds: e.target.value })} />

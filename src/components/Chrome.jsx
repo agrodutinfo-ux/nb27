@@ -1,6 +1,8 @@
 import { Link } from "react-router-dom";
+import { isRegistrationClosed, usePublicSettings } from "../lib/useSettings";
 
 export function TopBar() {
+  const regClosed = isRegistrationClosed(usePublicSettings());
   return (
     <header className="sticky top-0 z-40 border-b-4 border-[var(--color-redpen)] bg-[var(--color-ink)]/97 text-[var(--color-paper)] backdrop-blur">
       <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-2.5">
@@ -22,12 +24,14 @@ export function TopBar() {
           >
             নিবন্ধন স্ট্যাটাস
           </Link>
-          <Link
+          {!regClosed && (
+            <Link
             to="/register"
             className="rounded-full bg-[var(--color-redpen)] px-3 py-1.5 font-display text-xs font-bold text-white shadow-sm transition hover:brightness-110 sm:px-4 sm:text-sm"
           >
             নিবন্ধন
           </Link>
+          )}
           <Link
             to={localStorage.getItem("nbq_student_token") ? "/student" : "/student/login"}
             className="rounded-full bg-[var(--color-marigold)] px-3 py-1.5 font-display text-xs font-bold text-[var(--color-ink-dark)] shadow-sm transition hover:brightness-110 sm:px-4 sm:text-sm"

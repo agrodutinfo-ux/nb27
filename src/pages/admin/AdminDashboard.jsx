@@ -5,6 +5,10 @@ import QuestionsTab from "./QuestionsTab";
 import QuizzesTab from "./QuizzesTab";
 import MonitorTab from "./MonitorTab";
 import ResultsTab from "./ResultsTab";
+import ReviewTab from "./ReviewTab";
+import VivaTab from "./VivaTab";
+import FeedbackTab from "./FeedbackTab";
+import QuestionStatsTab from "./QuestionStatsTab";
 import EmailTab from "./EmailTab";
 import CertificatesTab from "./CertificatesTab";
 import SettingsTab from "./SettingsTab";
@@ -14,6 +18,10 @@ const TABS = [
   ["bank", "🗂 প্রশ্ন ব্যাংক"],
   ["quiz", "🎯 কুইজ"],
   ["monitor", "📡 লাইভ মনিটর"],
+  ["review", "🔍 রিভিউ"],
+  ["viva", "🎤 ভাইভা"],
+  ["qstats", "📊 প্রশ্ন-বিশ্লেষণ"],
+  ["feedback", "💬 ফিডব্যাক"],
   ["result", "🏆 ফলাফল"],
   ["cert", "🏅 সনদপত্র"],
   ["email", "✉ ইমেইল"],
@@ -87,6 +95,10 @@ export default function AdminDashboard() {
         {tab === "bank" && <QuestionsTab call={call} />}
         {tab === "quiz" && <QuizzesTab call={call} />}
         {tab === "monitor" && <MonitorTab call={call} />}
+        {tab === "review" && <ReviewTab call={call} />}
+        {tab === "viva" && <VivaTab call={call} />}
+        {tab === "qstats" && <QuestionStatsTab call={call} />}
+        {tab === "feedback" && <FeedbackTab call={call} />}
         {tab === "result" && <ResultsTab call={call} />}
         {tab === "cert" && <CertificatesTab call={call} />}
         {tab === "email" && <EmailTab call={call} />}

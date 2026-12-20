@@ -5,6 +5,7 @@ import { bn, classLabel, fmtDateTime } from "../lib/format";
 import Countdown, { useCountdown } from "../components/Countdown";
 import Loader from "../components/Loader";
 import FloatingContact from "../components/FloatingContact";
+import ProfileEditor from "../components/ProfileEditor";
 
 const CertPreview = lazy(() => import("../components/CertPreview")); // সনদ আঁকার কোড শুধু দরকারে লোড হয়
 
@@ -23,6 +24,8 @@ export default function StudentPortal() {
   const [certView, setCertView] = useState(null); // { payload, item }
   const [certBusy, setCertBusy] = useState("");
   const [certErr, setCertErr] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [savedMsg, setSavedMsg] = useState("");
 
   const logout = useCallback(() => {
     localStorage.removeItem("nbq_student_token");
@@ -118,6 +121,33 @@ export default function StudentPortal() {
                   নিবন্ধন: {STATUS[data.profile.status]?.text || data.profile.status}
                 </span>
               </div>
+              {!data.profile.institutionEn && (
+                <p className="mt-2 rounded-lg bg-[var(--color-marigold)]/20 px-3 py-2 text-xs font-semibold text-[var(--color-marigold-dark)]">
+                  ⚠ ইংরেজি সনদের জন্য ‘Institution Name (in English)’ যোগ করুন — নিচের ‘প্রোফাইল সম্পাদনা’ থেকে।
+                </p>
+              )}
+              <div className="mt-3">
+                <button
+                  type="button"
+                  onClick={() => { setEditing((v) => !v); setSavedMsg(""); }}
+                  className="rounded-full border-2 border-[var(--color-ink)] px-4 py-1 font-display text-sm font-bold text-[var(--color-ink)] hover:bg-[var(--color-ink)] hover:text-[var(--color-paper)]"
+                >
+                  ✏️ {editing ? "সম্পাদনা বন্ধ করুন" : "প্রোফাইল সম্পাদনা"}
+                </button>
+                {savedMsg && <span className="ml-3 text-sm font-semibold text-[var(--color-greenpen)]">{savedMsg}</span>}
+              </div>
+              {editing && (
+                <ProfileEditor
+                  token={token}
+                  profile={data.profile}
+                  onClose={() => setEditing(false)}
+                  onSaved={(p) => {
+                    setData((d) => ({ ...d, profile: { ...d.profile, ...p } }));
+                    setEditing(false);
+                    setSavedMsg("✓ প্রোফাইল আপডেট হয়েছে");
+                  }}
+                />
+              )}
               {data.profile.status === "pending" && (
                 <p className="mt-3 rounded-lg bg-[var(--color-marigold)]/15 px-3 py-2 text-sm text-[var(--color-marigold-dark)]">
                   আপনার নিবন্ধন যাচাই চলছে। অ্যাডমিন কনফার্ম করলে তবেই আপনি কুইজে অংশ নিতে পারবেন।
@@ -162,6 +192,7 @@ export default function StudentPortal() {
                         </div>
                         <div className="min-w-[10rem] flex-1">
                           <p className="font-display text-sm font-bold text-[var(--color-ink)]">আপনার প্রাপ্ত নম্বর</p>
+                          {r.penalty > 0 && <p className="text-xs font-semibold text-[var(--color-redpen)]">এই নম্বরে আয়োজকদের প্রশাসনিক নম্বর-কর্তন −{bn(r.penalty)} অন্তর্ভুক্ত আছে।</p>}
                           <div className="mt-2 flex flex-wrap gap-2 text-xs font-bold">
                             <span className="rounded-full bg-[var(--color-greenpen)]/15 px-3 py-1 text-[var(--color-greenpen)]">সঠিক {bn(r.correct)}টি</span>
                             <span className="rounded-full bg-[var(--color-redpen)]/15 px-3 py-1 text-[var(--color-redpen)]">ভুল {bn(r.wrong)}টি</span>
@@ -250,8 +281,9 @@ function QuizCard({ quiz, offset, confirmed, onGo }) {
   const toClose = useCountdown(closeMs, offset);
 
   const notStarted = toStart && !toStart.expired;
-  const closed = toClose?.expired && quiz.myState !== "in_progress";
-  const finished = quiz.myState === "done";
+  const closed = toClose?.expired && quiz.myState !== "in_progress" && !quiz.resetPass;
+  const viva = quiz.viva;
+  const finished = quiz.myState === "done" && !(viva && viva.status === "pending");
   const cancelled = quiz.myState === "cancelled";
 
   let label = "লাইভ কুইজ দিন";
@@ -265,6 +297,17 @@ function QuizCard({ quiz, offset, confirmed, onGo }) {
     disabled = true;
     label = "অংশগ্রহণ সম্পন্ন ✓";
     hint = "আপনার উত্তর জমা হয়েছে। ফলাফল আয়োজকরা প্রকাশ করবেন।";
+  } else if (viva && viva.status === "pending") {
+    disabled = true;
+    label = viva.reason === "cancelled" ? "পরীক্ষা বাতিল — ভাইভা দিন" : "পরীক্ষা সাসপেন্ড — ভাইভা দিন";
+    hint = "নিচের ভাইভার নির্দেশনা দেখুন।";
+  } else if (viva && viva.status === "done") {
+    disabled = true;
+    label = "ভাইভা সম্পন্ন ✓";
+    hint = "আপনার ভাইভার নম্বর মূল ফলাফল-তালিকায় যুক্ত হয়েছে।";
+  } else if (viva && viva.status === "absent") {
+    disabled = true;
+    label = "ভাইভায় অনুপস্থিত — পরীক্ষা বাতিল";
   } else if (cancelled) {
     disabled = true;
     label = "পরীক্ষা বাতিল";
@@ -307,6 +350,29 @@ function QuizCard({ quiz, offset, confirmed, onGo }) {
           {label}
         </button>
         {hint && <p className="mt-2 text-center text-xs text-[var(--color-text)]/65">{hint}</p>}
+        {quiz.resetPass && !closed && quiz.myState === "none" && <p className="mt-2 rounded-lg bg-[var(--color-greenpen)]/10 px-3 py-2 text-center text-xs font-semibold text-[var(--color-greenpen)]">অ্যাডমিন আপনার পরীক্ষা রিসেট করেছেন — আপনি আবার শুরু থেকে পরীক্ষা দিতে পারবেন।</p>}
+        {quiz.feedback && (
+          <Link to={`/student/feedback/${quiz.id}`} className="mt-3 block rounded-xl border-2 border-[var(--color-ink)] px-4 py-2.5 text-center font-display text-sm font-bold text-[var(--color-ink)] hover:bg-[var(--color-ink)] hover:text-white">
+            💬 {quiz.feedback.done ? "আপনার মতামত দেখুন/বদলান ✓" : "পরীক্ষা নিয়ে মতামত দিন"}
+          </Link>
+        )}
+        {viva && (
+          <div className={`mt-4 rounded-xl border-2 p-4 text-sm ${viva.status === "pending" ? "border-[var(--color-redpen)] bg-[var(--color-redpen)]/6" : "border-[var(--color-paper-line)] bg-[var(--color-paper)]"}`}>
+            <p className="font-display text-base font-extrabold text-[var(--color-ink)]">🎤 ভাইভা</p>
+            {viva.status === "pending" && (
+              <>
+                <p className="mt-1">
+                  {viva.reason === "cancelled" ? "সন্দেহজনক কার্যকলাপের কারণে আপনার পরীক্ষা বাতিল করা হয়েছে।" : "পরীক্ষার নিয়ম ভঙ্গের কারণে আপনার পরীক্ষা স্বয়ংক্রিয়ভাবে জমা (সাসপেন্ড) হয়েছে।"} তাই আপনার ভাইভা নেওয়া হবে{viva.at ? <> — সময়: <b>{fmtDateTime(viva.at)}</b></> : null}।
+                </p>
+                {viva.note && <p className="mt-1 text-[var(--color-text)]/80">{viva.note}</p>}
+                <a href={viva.link} target="_blank" rel="noopener noreferrer" className="mt-3 inline-block rounded-xl bg-[var(--color-redpen)] px-5 py-2.5 font-display font-bold text-white">Google Meet-এ যুক্ত হোন →</a>
+                <p className="mt-2 text-xs font-semibold text-[var(--color-redpen)]">নির্ধারিত সময়ে ভাইভা না দিলে আপনার পরীক্ষা বাতিল বলে গণ্য হবে।</p>
+              </>
+            )}
+            {viva.status === "done" && <p className="mt-1">ভাইভা সম্পন্ন। ভাইভায় আপনার নম্বর: <b>{bn(viva.score)}</b> — ফলাফল প্রকাশ হলে তালিকায় (ভাইভা) চিহ্নসহ যুক্ত থাকবে।</p>}
+            {viva.status === "absent" && <p className="mt-1">আপনি ভাইভায় অনুপস্থিত ছিলেন, তাই আপনার পরীক্ষা বাতিল হয়েছে।</p>}
+          </div>
+        )}
       </div>
     </article>
   );

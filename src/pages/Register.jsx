@@ -3,20 +3,23 @@ import { useNavigate } from "react-router-dom";
 import { api } from "../lib/api";
 import { bn } from "../lib/format";
 import Loader from "../components/Loader";
+import NameFields from "../components/NameFields";
+import { BN_NAME_ERROR, CLASSES, DIVISIONS, EN_NAME_ERROR, INST_EN_ERROR, cleanInstEn, validBnName, validEnName, validInstEn } from "../lib/names";
+import { isRegistrationClosed } from "../lib/useSettings";
+import RegistrationCountdown from "../components/RegistrationCountdown";
+import { fmtDateTime } from "../lib/format";
 
-const DIVISIONS = ["ঢাকা", "চট্টগ্রাম", "রাজশাহী", "খুলনা", "বরিশাল", "সিলেট", "রংপুর", "ময়মনসিংহ", "কুমিল্লা"];
-
-// সকল শ্রেণি: প্রথম–দ্বাদশ ছাড়াও উচ্চশিক্ষা ও অন্যান্য
-const CLASSES = ["প্রথম", "দ্বিতীয়", "তৃতীয়", "চতুর্থ", "পঞ্চম", "ষষ্ঠ", "সপ্তম", "অষ্টম", "নবম", "দশম", "একাদশ", "দ্বাদশ", "স্নাতক (অনার্স/ডিগ্রি)", "স্নাতকোত্তর", "অন্যান্য"];
 
 const empty = {
   name: "",
   nameEn: "",
   className: "",
   institution: "",
+  institutionEn: "",
   division: "",
   phone: "",
   email: "",
+  whatsapp: "",
   password: "",
   password2: "",
   bkashSender: "",
@@ -54,34 +57,27 @@ export default function Register() {
   }
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
-  // ইংরেজি নামের ঘরে শুধু ইংরেজি অক্ষর, স্পেস, ডট, হাইফেন ও অ্যাপোস্ট্রফি ঢোকে
-  const setEnglishName = (e) => {
-    const v = e.target.value.replace(/[^A-Za-z .'\-]/g, "").slice(0, 80);
-    setForm((f) => ({ ...f, nameEn: v }));
-  };
   const setPhoneLike = (key) => (e) => {
     const digitsOnly = e.target.value.replace(/[^0-9]/g, "").slice(0, 11);
     setForm((f) => ({ ...f, [key]: digitsOnly }));
   };
 
   function validateStep1() {
-    if (!form.name || !form.nameEn || !form.className || !form.institution || !form.division || !form.phone || !form.email || !form.password || !form.password2) {
+    if (!form.name || !form.nameEn || !form.className || !form.institution || !form.institutionEn || !form.division || !form.phone || !form.email || !form.password || !form.password2) {
       return "সব ঘর পূরণ করুন।";
     }
-    if (!/[\u0980-\u09FF]/.test(form.name)) {
-      return "‘শিক্ষার্থীর নাম (বাংলায়)’ ঘরে বাংলা অক্ষরে নাম লিখুন।";
-    }
-    if (!/^[A-Za-z][A-Za-z .'\-]{1,79}$/.test(form.nameEn.trim())) {
-      return "‘Student’s Name (in English)’ ঘরে ইংরেজি অক্ষরে নাম লিখুন (শুধু ইংরেজি অক্ষর, স্পেস, ডট ও হাইফেন)।";
-    }
+    if (!validBnName(form.name)) return BN_NAME_ERROR;
+    if (!validEnName(form.nameEn)) return EN_NAME_ERROR;
+    if (!validInstEn(form.institutionEn)) return INST_EN_ERROR;
+    if (form.whatsapp && !/^01[0-9]{9}$/.test(form.whatsapp)) return "WhatsApp নম্বর সঠিক নয় (01XXXXXXXXX) — না থাকলে ঘরটি ফাঁকা রাখুন।";
     if (!/^01[0-9]{9}$/.test(form.phone)) {
-      return "সঠিক মোবাইল নম্বর দিন (১১ ডিজিট, 01 দিয়ে শুরু)।";
+      return "সঠিক মোবাইল নম্বর দিন (১১ ডিজিট, ০১ দিয়ে শুরু)।";
     }
     if (form.password.length < 4) {
       return "পাসওয়ার্ড কমপক্ষে ৪ অক্ষরের হতে হবে।";
     }
     if (form.password !== form.password2) {
-      return "দুই ঘরের পাসওয়ার্ড মেলেনি-আবার দেখে লিখুন।";
+      return "দুই ঘরের পাসওয়ার্ড মেলেনি — আবার দেখে লিখুন।";
     }
     return "";
   }
@@ -105,7 +101,7 @@ export default function Register() {
     setError("");
     setSubmitting(true);
     try {
-      const { password2, ...payload } = { ...form, nameEn: form.nameEn.trim() }; // eslint-disable-line no-unused-vars
+      const { password2, ...payload } = { ...form, name: form.name.trim(), nameEn: form.nameEn.trim(), institution: form.institution.trim(), institutionEn: form.institutionEn.trim() }; // eslint-disable-line no-unused-vars
       const res = await api.register({ ...payload, hp, t: Date.now() - openedAt.current });
       if (res.ok) {
         setDone(true);
@@ -140,8 +136,34 @@ export default function Register() {
     );
   }
 
+  const closed = isRegistrationClosed(settings && { ...settings, _offset: (settings.serverNow || Date.now()) - openedAt.current });
+  if (closed) {
+    return (
+      <div className="mx-auto max-w-lg px-4 py-16 text-center">
+        <div className="rounded-2xl border-2 border-[var(--color-redpen)]/40 bg-[var(--color-redpen)]/8 p-8">
+          <div className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-[var(--color-redpen)] text-3xl text-white">⏰</div>
+          <h1 className="font-display mt-4 text-2xl font-bold text-[var(--color-redpen)]">নিবন্ধনের সময় শেষ</h1>
+          <p className="mt-3 text-[var(--color-text)]/80">
+            নিবন্ধনের সময়সীমা শেষ হয়ে গেছে, তাই আর নতুন নিবন্ধন নেওয়া হচ্ছে না।
+            {settings?.registrationDeadlineMs ? ` (শেষ সময়: ${fmtDateTime(new Date(settings.registrationDeadlineMs).toISOString())})` : ""}
+          </p>
+          <p className="mt-2 text-sm text-[var(--color-text)]/70">আগেই নিবন্ধন করে থাকলে স্ট্যাটাস দেখুন বা লগইন করুন।</p>
+          <div className="mt-6 flex justify-center gap-3">
+            <button onClick={() => navigate("/status")} className="rounded-xl bg-[var(--color-ink)] px-5 py-2.5 font-display font-bold text-white">স্ট্যাটাস দেখুন</button>
+            <button onClick={() => navigate("/student/login")} className="rounded-xl border-2 border-[var(--color-ink)] px-5 py-2.5 font-display font-bold text-[var(--color-ink)]">লগইন</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto max-w-xl px-4 py-10">
+      {settings?.registrationDeadlineMs > 0 && (
+        <div className="mb-5">
+          <RegistrationCountdown settings={settings} offset={(settings.serverNow || Date.now()) - openedAt.current} onExpire={() => setSettings((s) => ({ ...s, registrationClosed: true }))} />
+        </div>
+      )}
       <input
         type="text"
         name="website"
@@ -173,13 +195,7 @@ export default function Register() {
           }}
           className="mt-6 space-y-4"
         >
-          <Field label="শিক্ষার্থীর নাম (বাংলায়)">
-            <input className="input" required value={form.name} onChange={set("name")} placeholder="যেমনঃ রিয়ন খান" />
-          </Field>
-          <Field label="Student's Name (in English)">
-            <input className="input" required value={form.nameEn} onChange={setEnglishName} placeholder="e.g. Rion Khan" autoComplete="off" autoCapitalize="words" />
-            <span className="mt-1 block text-xs text-[var(--color-text)]/60">সনদে বাংলা নামের নিচে এই ইংরেজি নামটিও ছাপা হবে — বানান ঠিকমতো লিখুন।</span>
-          </Field>
+          <NameFields name={form.name} nameEn={form.nameEn} onChange={(patch) => setForm((f) => ({ ...f, ...patch }))} />
           <Field label="শ্রেণি">
             <select className="input" required value={form.className} onChange={set("className")}>
               <option value="">নির্বাচন করুন</option>
@@ -191,6 +207,10 @@ export default function Register() {
           <Field label="প্রতিষ্ঠানের নাম">
             <input className="input" required value={form.institution} onChange={set("institution")} placeholder="যেমনঃ জামালপুর জিলা স্কুল" />
           </Field>
+          <Field label="Institution Name (in English)">
+            <input className="input" required value={form.institutionEn} onChange={(e) => setForm((f) => ({ ...f, institutionEn: cleanInstEn(e.target.value) }))} placeholder="e.g. Jamalpur Zilla School" autoComplete="off" autoCapitalize="words" />
+            <span className="mt-1 block text-xs text-[var(--color-text)]/60">ইংরেজি সনদে এই নামটি ছাপা হবে।</span>
+          </Field>
           <Field label="বিভাগ">
             <select className="input" required value={form.division} onChange={set("division")}>
               <option value="">নির্বাচন করুন</option>
@@ -201,6 +221,10 @@ export default function Register() {
           </Field>
           <Field label="মোবাইল নম্বর">
             <input className="input" required value={form.phone} onChange={setPhoneLike("phone")} placeholder="01XXXXXXXXX" inputMode="numeric" maxLength={11} />
+          </Field>
+          <Field label="WhatsApp নম্বর (ঐচ্ছিক)">
+            <input className="input" value={form.whatsapp} onChange={setPhoneLike("whatsapp")} placeholder="01XXXXXXXXX" inputMode="numeric" maxLength={11} />
+            <span className="mt-1 block text-xs text-[var(--color-text)]/60">জরুরি বার্তা (যেমন ভাইভার সময়) এই নম্বরের WhatsApp-এ যাবে। ফাঁকা রাখলে উপরের মোবাইল নম্বরে WhatsApp থাকলে সেখানে যাবে।</span>
           </Field>
           <Field label="ইমেইল">
             <input className="input" required type="email" value={form.email} onChange={set("email")} placeholder="you@example.com" />

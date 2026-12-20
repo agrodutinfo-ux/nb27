@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api";
 import { bn, fmtDateTime, fmtDuration, fmtTime, OPTION_LABELS } from "../../lib/format";
+import ResetModal from "./ResetModal";
 import { Badge, Btn, Modal, Msg } from "./ui";
 import Loader from "../../components/Loader";
 
@@ -12,7 +13,7 @@ export const STATUS_LABEL = {
   cancelled: ["বাতিল", "red"],
 };
 
-const EVENT_LABEL = {
+export const EVENT_LABEL = {
   tab: "ট্যাব/উইন্ডো পরিবর্তন",
   shot: "স্ক্রিনশট/প্রিন্টের চেষ্টা",
   fsexit: "ফুলস্ক্রিন থেকে বের",
@@ -23,6 +24,9 @@ const EVENT_LABEL = {
   resume: "পরীক্ষায় পুনঃপ্রবেশ",
   extended: "অ্যাডমিন সময় বাড়িয়েছেন",
   takeover: "অন্য ডিভাইস থেকে পুনঃপ্রবেশ",
+  fsback: "ফুলস্ক্রিনে ফিরেছে (বাইরে ছিল, সেকেন্ড)",
+  late: "সময়ের পরে আসা উত্তর বাতিল (প্রশ্ন-ভিত্তিক সময়)",
+  devchg: "পরীক্ষার মাঝে ডিভাইস বদল",
 };
 
 export function QuizSelect({ call, value, onChange }) {
@@ -56,6 +60,7 @@ export function QuizSelect({ call, value, onChange }) {
 export default function MonitorTab({ call }) {
   const [quizId, setQuizId] = useState("");
   const [data, setData] = useState(null);
+  const [resetFor, setResetFor] = useState(null);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("all");
   const [detail, setDetail] = useState(null);
@@ -134,12 +139,8 @@ export default function MonitorTab({ call }) {
     } else setMsg({ type: "err", text: res.message });
   }
 
-  async function doReset(r) {
-    const res = await call((t) => api.adminResetAttempt(t, r.id));
-    if (res.ok) {
-      setMsg({ type: "ok", text: `${r.name}-কে আবার পরীক্ষা দেওয়ার সুযোগ দেওয়া হয়েছে (পুরনো উত্তর মুছে গেছে)।` });
-      load();
-    } else setMsg({ type: "err", text: res.message });
+  function doReset(r) {
+    setResetFor(r);
   }
 
   const rows = (data?.rows || []).filter((r) => {
@@ -253,7 +254,7 @@ export default function MonitorTab({ call }) {
                           <Btn tone="ghost" onClick={() => openDetail(r)}>বিস্তারিত</Btn>
                           {r.status === "in_progress" && <Btn tone="gold" onClick={() => setExt({ row: r, minutes: 5 })}>+সময়</Btn>}
                           {r.status === "in_progress" && <Btn tone="red" onClick={() => { setCancelFor(r); setReason(""); }}>বাতিল</Btn>}
-                          {["cancelled", "auto_submitted"].includes(r.status) && <Btn tone="gold" onClick={() => doReset(r)}>রিসেট</Btn>}
+                          <Btn tone="gold" onClick={() => doReset(r)}>রিসেট</Btn>
                         </div>
                       </td>
                     </tr>
@@ -294,6 +295,19 @@ export default function MonitorTab({ call }) {
       )}
 
       {detail && <AttemptDetail detail={detail} onClose={() => setDetail(null)} />}
+      {resetFor && (
+        <ResetModal
+          row={resetFor}
+          quiz={data?.quiz}
+          call={call}
+          onClose={() => setResetFor(null)}
+          onDone={(r, late) => {
+            setResetFor(null);
+            setMsg({ type: "ok", text: `${r.name}-কে আবার পরীক্ষা দেওয়ার সুযোগ দেওয়া হয়েছে (পুরনো উত্তর মুছে গেছে)${late ? ` — ${bn(late)} মিনিট দেরিতে ঢোকার সুযোগসহ` : ""}।` });
+            load();
+          }}
+        />
+      )}
     </div>
   );
 }

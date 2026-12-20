@@ -4,8 +4,9 @@ import { bn, fmtDateTime } from "../../lib/format";
 import { certFileName, certificatePdf, processSignatureFile } from "../../lib/certRender";
 import { downloadBlob } from "../../lib/pdf";
 import CertPreview from "../../components/CertPreview";
-import { DEFAULT_TEXTS } from "../../lib/certificate";
+import { DEFAULT_TEXTS, DEFAULT_TEXTS_EN } from "../../lib/certificate";
 import { Badge, Btn, Confirm, Field, Msg } from "./ui";
+import PublishCheck from "./PublishCheck";
 import Loader from "../../components/Loader";
 
 const CHUNK = 80; // একটা PDF-এ সর্বোচ্চ কতটি সনদ (মেমরি বাঁচাতে)
@@ -24,7 +25,10 @@ export default function CertificatesTab({ call }) {
   const [preview, setPreview] = useState(null);
   const [busy, setBusy] = useState("");
   const [progress, setProgress] = useState("");
-  const [texts, setTexts] = useState(null); // সম্পাদনার লেখা (সব ঘর)
+  const [textsAll, setTextsAll] = useState(null); // সম্পাদনার লেখা: { bn: {...}, en: {...} }
+  const [textLang, setTextLang] = useState("bn");
+  const texts = textsAll ? textsAll[textLang] : null;
+  const setTexts = (v) => setTextsAll((a) => ({ ...a, [textLang]: v }));
   const [textMsg, setTextMsg] = useState(null);
 
   const loadSigs = useCallback(async () => {
@@ -49,7 +53,7 @@ export default function CertificatesTab({ call }) {
   const quiz = useMemo(() => (quizzes || []).find((q) => q.id === quizId), [quizzes, quizId]);
 
   useEffect(() => {
-    if (quiz) setCfg({ certPublished: !!quiz.certPublished, certAuto: !!quiz.certAuto, certWinners: quiz.certWinners ?? 3, certSigners: [...(quiz.certSigners || [])] });
+    if (quiz) setCfg({ certPublished: !!quiz.certPublished, certAuto: !!quiz.certAuto, certWinners: quiz.certWinners ?? 3, certLang: quiz.certLang === "en" ? "en" : "bn", certSigners: [...(quiz.certSigners || [])] });
   }, [quiz]);
 
   const loadRows = useCallback(async () => {
@@ -79,7 +83,7 @@ export default function CertificatesTab({ call }) {
   async function saveSig() {
     setSaving(true);
     setFormErr("");
-    const res = await call((t) => api.adminSaveSignatory(t, { id: form.id || "", name: form.name, designation: form.designation, imageData: form.imageData || "" }));
+    const res = await call((t) => api.adminSaveSignatory(t, { id: form.id || "", name: form.name, designation: form.designation, nameEn: form.nameEn || "", designationEn: form.designationEn || "", imageData: form.imageData || "" }));
     setSaving(false);
     if (res.ok) {
       setForm(null);
@@ -105,6 +109,14 @@ export default function CertificatesTab({ call }) {
       const has = c.certSigners.includes(id);
       return { ...c, certSigners: has ? c.certSigners.filter((x) => x !== id) : [...c.certSigners, id].slice(0, 3) };
     });
+  }
+
+  const [checkingCfg, setCheckingCfg] = useState(false);
+
+  /** সনদ নতুন করে ‘প্রকাশ’ হচ্ছে হলে আগে চেকলিস্ট দেখায় */
+  function trySaveCfg() {
+    if (cfg.certPublished && !quiz.certPublished) setCheckingCfg(true);
+    else saveCfg();
   }
 
   async function saveCfg() {
@@ -149,15 +161,17 @@ export default function CertificatesTab({ call }) {
 
   /* ---------- প্রিভিউ ও PDF ---------- */
   useEffect(() => {
-    call((t) => api.adminGetCertText(t)).then((r) => r.ok && setTexts({ ...DEFAULT_TEXTS, ...r.data }));
+    Promise.all([call((t) => api.adminGetCertText(t, "bn")), call((t) => api.adminGetCertText(t, "en"))]).then(([b, e]) => {
+      if (b.ok && e.ok) setTextsAll({ bn: { ...DEFAULT_TEXTS, ...b.data }, en: { ...DEFAULT_TEXTS_EN, ...e.data } });
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function saveTexts(reset) {
     const payload = reset ? {} : texts;
-    const res = await call((t) => api.adminSaveCertText(t, payload));
+    const res = await call((t) => api.adminSaveCertText(t, payload, textLang));
     if (res.ok) {
-      setTexts({ ...DEFAULT_TEXTS, ...res.data });
+      setTexts({ ...(textLang === "en" ? DEFAULT_TEXTS_EN : DEFAULT_TEXTS), ...res.data });
       setTextMsg({ type: "ok", text: reset ? "ডিফল্ট লেখায় ফেরানো হয়েছে।" : "সনদের লেখা সংরক্ষিত হয়েছে — নতুন ডাউনলোড/প্রিভিউতে এটাই দেখাবে।" });
     } else setTextMsg({ type: "err", text: res.message });
   }
@@ -166,11 +180,12 @@ export default function CertificatesTab({ call }) {
     const chosen = cfg.certSigners.map((id) => (sigs || []).find((s) => s.id === id)).filter(Boolean);
     return {
       kind,
-      quiz: { title: quiz.title, startAt: quiz.startAt },
+      lang: cfg.certLang,
+      quiz: { title: quiz.title, titleEn: quiz.titleEn || "", startAt: quiz.startAt },
       siteUrl: "",
-      texts: Object.fromEntries(Object.entries(texts || {}).filter(([, v]) => String(v).trim())),
-      signers: chosen.map((s) => ({ name: s.name, designation: s.designation, imageData: s.imageData })),
-      items: [{ id: "sample", name: "নমুনা শিক্ষার্থীর নাম", nameEn: "Sample Student Name", className: "দশম", institution: "নমুনা বিদ্যালয়", rank: 1, serial: "NQ27-SAMPLE00" }],
+      texts: Object.fromEntries(Object.entries((textsAll && textsAll[cfg.certLang]) || {}).filter(([, v]) => String(v).trim())),
+      signers: chosen.map((s) => ({ name: s.name, designation: s.designation, nameEn: s.nameEn, designationEn: s.designationEn, imageData: s.imageData })),
+      items: [{ id: "sample", name: "নমুনা শিক্ষার্থীর নাম", nameEn: "Sample Student Name", className: "দশম", institution: "নমুনা বিদ্যালয়", institutionEn: "Sample School", rank: 1, serial: "NQ27-SAMPLE00" }],
     };
   }
 
@@ -237,7 +252,7 @@ export default function CertificatesTab({ call }) {
       <section className="rounded-2xl border-2 border-[var(--color-ink)]/25 bg-white p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="nq-serif text-lg font-black text-[var(--color-ink)]">✍ স্বাক্ষরকারী (সর্বোচ্চ ৩ জন)</h3>
-          {sigs.length < 3 && !form && <Btn tone="red" onClick={() => { setForm({ id: "", name: "", designation: "", imageData: "" }); setFormErr(""); }}>+ স্বাক্ষর যোগ করুন</Btn>}
+          {sigs.length < 3 && !form && <Btn tone="red" onClick={() => { setForm({ id: "", name: "", designation: "", nameEn: "", designationEn: "", imageData: "" }); setFormErr(""); }}>+ স্বাক্ষর যোগ করুন</Btn>}
         </div>
         <p className="mt-1 text-xs text-[var(--color-text)]/65">স্বাক্ষরের <b>PNG ছবি (ব্যাকগ্রাউন্ড স্বচ্ছ/transparent)</b> দিন; নিচে নাম ও পদবি লিখুন — সনদে স্বাক্ষরের ঠিক নিচে এগুলো ছাপা হবে।</p>
 
@@ -250,7 +265,7 @@ export default function CertificatesTab({ call }) {
               <p className="mt-2 font-display font-bold text-[var(--color-ink)]">{s.name}</p>
               <p className="text-xs text-[var(--color-text)]/70">{s.designation}</p>
               <div className="mt-2 flex justify-center gap-2">
-                <Btn tone="ghost" onClick={() => { setForm({ id: s.id, name: s.name, designation: s.designation, imageData: "", preview: s.imageData }); setFormErr(""); }}>এডিট</Btn>
+                <Btn tone="ghost" onClick={() => { setForm({ id: s.id, name: s.name, designation: s.designation, nameEn: s.nameEn || "", designationEn: s.designationEn || "", imageData: "", preview: s.imageData }); setFormErr(""); }}>এডিট</Btn>
                 <Btn tone="red" onClick={() => setDel(s)}>মুছুন</Btn>
               </div>
             </div>
@@ -267,6 +282,12 @@ export default function CertificatesTab({ call }) {
               </Field>
               <Field label="পদবি / পরিচয় (Designation)">
                 <input className="input" value={form.designation} onChange={(e) => setForm({ ...form, designation: e.target.value })} placeholder="যেমনঃ সভাপতি, অগ্রদূত" />
+              </Field>
+              <Field label="Name (English) — ইংরেজি সনদের জন্য, ঐচ্ছিক">
+                <input className="input" value={form.nameEn || ""} onChange={(e) => setForm({ ...form, nameEn: e.target.value })} placeholder="e.g. Musfiqul Alam" />
+              </Field>
+              <Field label="Designation (English) — ঐচ্ছিক">
+                <input className="input" value={form.designationEn || ""} onChange={(e) => setForm({ ...form, designationEn: e.target.value })} placeholder="e.g. President, Agrodut" />
               </Field>
               <Field label={form.id ? "নতুন স্বাক্ষরের PNG (না দিলে আগেরটাই থাকবে)" : "স্বাক্ষরের PNG ছবি"} hint="ছবি নিজে থেকে কেটে ছোট করা হয়। ব্যাকগ্রাউন্ড সাদা থাকলে PNG-তে স্বচ্ছ করে নিন (যেমন remove.bg)।">
                 <input type="file" accept="image/png" className="input" onChange={(e) => pickFile(e.target.files?.[0])} />
@@ -309,6 +330,19 @@ export default function CertificatesTab({ call }) {
                     <input type="checkbox" className="mt-0.5 h-5 w-5 accent-[var(--color-ink)]" checked={cfg.certAuto} onChange={(e) => setCfg({ ...cfg, certAuto: e.target.checked })} />
                     <span>অটো: পরীক্ষা শেষ হলে নিজে থেকে প্রকাশ + ইমেইল <span className="block text-xs font-normal text-[var(--color-text)]/65">কুইজের সময় (প্রবেশ + পরীক্ষার সময়) পার হলে সনদ আপনা-আপনি প্রকাশ হবে এবং সবাইকে ‘সনদ প্রস্তুত’ ইমেইল যাবে (প্রতি ৫ মিনিটে চেক হয়)।</span></span>
                   </label>
+                  <div className="rounded-xl border-2 border-[var(--color-paper-line)] p-3">
+                    <p className="text-sm font-bold">সনদ কোন ভাষায় হবে?</p>
+                    <div className="mt-1 flex gap-4 text-sm font-semibold">
+                      {[["bn", "বাংলা (বাংলা নাম + স্কুলের বাংলা নাম)"], ["en", "English (English name + school name in English)"]].map(([v, l]) => (
+                        <label key={v} className="flex items-center gap-1.5">
+                          <input type="radio" name="certLang" checked={cfg.certLang === v} onChange={() => setCfg({ ...cfg, certLang: v })} className="accent-[var(--color-ink)]" /> {l}
+                        </label>
+                      ))}
+                    </div>
+                    {cfg.certLang === "en" && (
+                      <p className="mt-1 text-xs text-[var(--color-text)]/65">ইংরেজি সনদে কুইজের নাম হিসেবে ‘ইংরেজি নাম’ (কুইজ সেটিংসে দেওয়া) এবং স্বাক্ষরের ‘ইংরেজি নাম/পদবি’ ছাপা হয় — ফাঁকা থাকলে বাংলাটাই বসে। পুরনো নিবন্ধনে স্কুলের ইংরেজি নাম না থাকলে বাংলা নামই বসবে। ‘ভাষা’ বদলালে নিচে ‘সংরক্ষণ’ চাপুন।</p>
+                    )}
+                  </div>
                   <Field label="কত জন বিজয়ী সম্মাননা সনদ পাবে? (শীর্ষ ক্রমে)" hint="০ দিলে কেউ বিজয়ী সনদ পাবে না, শুধু অংশগ্রহণ সনদ থাকবে। বিজয়ীরা দুটো সনদই পায়।">
                     <input type="number" min="0" max="100" className="input !w-28" value={cfg.certWinners} onChange={(e) => setCfg({ ...cfg, certWinners: e.target.value })} />
                   </Field>
@@ -335,7 +369,17 @@ export default function CertificatesTab({ call }) {
 
             {cfg && quiz && (
               <div className="mt-4 flex flex-wrap items-center gap-2">
-                <Btn tone="red" disabled={saving} onClick={saveCfg}>{saving ? "সংরক্ষণ হচ্ছে…" : "সংরক্ষণ করুন"}</Btn>
+                <Btn tone="red" disabled={saving} onClick={trySaveCfg}>{saving ? "সংরক্ষণ হচ্ছে…" : "সংরক্ষণ করুন"}</Btn>
+                {checkingCfg && (
+                  <PublishCheck
+                    quizId={quizId}
+                    what="সনদ"
+                    call={call}
+                    goTo={(tab) => { sessionStorage.setItem("nbq_admin_tab", tab); window.location.reload(); }}
+                    onClose={() => setCheckingCfg(false)}
+                    onProceed={() => { setCheckingCfg(false); saveCfg(); }}
+                  />
+                )}
                 <Btn tone="ghost" onClick={() => setPreview({ payload: samplePayload("participation"), item: samplePayload("participation").items[0] })}>👁 নমুনা: অংশগ্রহণ সনদ</Btn>
                 <Btn tone="ghost" onClick={() => setPreview({ payload: samplePayload("winner"), item: samplePayload("winner").items[0] })}>👁 নমুনা: সম্মাননা সনদ</Btn>
                 <Btn tone="gold" disabled={busy === "mail" || !quiz.certPublished} onClick={sendMails} title={!quiz.certPublished ? "আগে ‘প্রকাশ’ টিক দিয়ে সংরক্ষণ করুন" : ""}>
@@ -402,7 +446,14 @@ export default function CertificatesTab({ call }) {
       {del && <Confirm text={`‘${del.name}’-এর স্বাক্ষর মুছে ফেলবেন? এটি সব কুইজের সনদ থেকেও বাদ যাবে।`} onYes={doDelete} onNo={() => setDel(null)} yesLabel="হ্যাঁ, মুছুন" />}
       {texts && (
         <section className="mt-6 rounded-2xl border-2 border-[var(--color-ink)]/25 bg-white p-4">
-          <h3 className="nq-serif text-lg font-black text-[var(--color-ink)]">✍ সনদের লেখা সম্পাদনা</h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="nq-serif text-lg font-black text-[var(--color-ink)]">✍ সনদের লেখা সম্পাদনা</h3>
+            <div className="flex gap-1.5">
+              {[["bn", "বাংলা সনদ"], ["en", "English certificate"]].map(([v, l]) => (
+                <button key={v} onClick={() => { setTextLang(v); setTextMsg(null); }} className={`rounded-lg px-3 py-1 font-display text-sm font-bold ${textLang === v ? "bg-[var(--color-ink)] text-white" : "border border-[var(--color-ink)]/25 bg-white text-[var(--color-ink)]"}`}>{l}</button>
+              ))}
+            </div>
+          </div>
           <p className="mt-1 text-xs text-[var(--color-text)]/65">
             সনদে ছাপা লেখাগুলো এখান থেকে বদলান। অনুচ্ছেদে <b>{"{name} {class} {institution} {quiz} {rank}"}</b> লিখলে সংশ্লিষ্ট তথ্য বসে যাবে; <b>**এভাবে**</b> দুই তারার মাঝের লেখা মোটা ও রঙিন হবে। প্রিভিউ দিয়ে দেখে নিন।
           </p>
@@ -411,7 +462,7 @@ export default function CertificatesTab({ call }) {
               ["orgName", "প্রতিষ্ঠানের নাম (লোগোর নিচে)"],
               ["titleParticipation", "শিরোনাম — অংশগ্রহণ সনদ"],
               ["titleWinner", "শিরোনাম — সম্মাননা সনদ"],
-              ["ribbon", "সবুজ ফিতার লেখা"],
+              ["ribbon", "ফিতার লেখা"],
               ["lead", "নামের আগের লাইন"],
             ].map(([k, label]) => (
               <label key={k} className="block">
